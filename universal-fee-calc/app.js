@@ -456,6 +456,11 @@
       s + byPhase.reduce((sp, b) =>
         sp + b.months.reduce((sm, m) => sm + effectiveFte(r, m, b.phase.id) / 100, 0), 0), 0);
   }
+  /** The headline people read: how many people, on average, the project
+      carries in a month — FTE-months over the months of the timeline. A raw
+      FTE-month total scales with the project's length and says nothing about
+      the team. */
+  function avgFtePerMonth() { const n = getMonths().length; return n ? totalFteMonths() / n : 0; }
 
   /* ---------- Cost-rate floor check ----------
      Col E (PowerBI) / Col G (Clockify) = the LOWEST rate we may bill,
@@ -2477,7 +2482,8 @@
     const disc = discountAmt();
     const net = gross - lock - disc;
     if (typeof updateNteHint === 'function') updateNteHint();
-    $('#sum-fte').innerHTML = `${totalFteMonths().toFixed(1)}<span class="unit">fte-mo</span>`;
+    $('#sum-fte').innerHTML = `${avgFtePerMonth().toFixed(2)}<span class="unit">fte / mo</span>`;
+    { const sub = $('#sum-fte-sub'); if (sub) { const n = getMonths().length; sub.textContent = `${totalFteMonths().toFixed(1)} FTE-months over ${n} month${n === 1 ? '' : 's'} — the average team size.`; } }
     $('#sum-gross').textContent = fmtMoney(gross);
     $('#sum-lock').textContent = fmtMoney(-lock);
     $('#sum-discount').textContent = fmtMoney(-disc);
@@ -2820,9 +2826,9 @@
     // FTEs
     const trFte = document.createElement('tr');
     trFte.className = 'subtotal';
-    let fteHtml = `<td class="role">Total FTEs</td>`;
+    let fteHtml = `<td class="role">FTEs (avg / mo)</td>`;
     cols.forEach(c => { fteHtml += `<td>${colFteSum(c).toFixed(1)}</td>`; });
-    fteHtml += `<td class="fee">${totalFteMonths().toFixed(1)} fte-mo</td>`;
+    fteHtml += `<td class="fee" title="${totalFteMonths().toFixed(1)} FTE-months over ${getMonths().length} months">${avgFtePerMonth().toFixed(2)} fte/mo</td>`;
     trFte.innerHTML = fteHtml;
     tbody.appendChild(trFte);
 
@@ -3554,7 +3560,7 @@
     discountAmt,
     netTotal,
     feeShareAmt, revenueTotal, clientBillTotal, effectiveBrokerPct, feeShareMode,
-    totalFteMonths,
+    totalFteMonths, avgFtePerMonth,
     getTitle,
     getTier,
     getGroup,
