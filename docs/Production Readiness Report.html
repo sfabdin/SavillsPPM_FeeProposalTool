@@ -81,7 +81,7 @@
   <table>
     <tr><th style="width:1.6in">Symptom</th><th>Recovery</th></tr>
     <tr><td>Red sync pill / "Sync blocked"</td><td>Do not keep editing. Reload the page (re-pulls Box and merges) — the merge is newest-wins, so nothing already saved is lost.</td></tr>
-    <tr><td>A project was deleted by mistake</td><td>Deletes are tombstones for 120 days — a maintainer can restore via <code>UFC_Store.restoreDeleted(id)</code> in the console.</td></tr>
+    <tr><td>A project was deleted by mistake</td><td>Deletes are tombstones for 120 days — a maintainer can restore via <code>UFC_Store.restoreDeleted(id)</code> in the console. Tombstones made before December 2026 kept only the name and client; those return <code>null</code> and must come back from a Box backup of projects.json.</td></tr>
     <tr><td>projects.json corrupted / bad bulk change</td><td>Box → <code>projects.json</code> → <b>Version History</b> → promote the last good version, then have everyone reload.</td></tr>
     <tr><td>File deleted or history unusable</td><td>Restore the newest <code>projects-backup-YYYY-MM-DD.json</code> from the Box folder (rename to <code>projects.json</code> or import it via Projects Index → Import, merge mode).</td></tr>
   </table>

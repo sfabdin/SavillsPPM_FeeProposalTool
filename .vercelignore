@@ -22,3 +22,7 @@ scripts/
 
 # Font sources — the app serves the .woff2 builds next to them.
 design-system/fonts/gotham/*.otf
+
+# Executive Reporting's dev fixtures: synthetic projects, but real client and
+# leader names. The fixtures mode only runs on localhost, so nothing deployed reads them.
+exec-reporting/fixtures/

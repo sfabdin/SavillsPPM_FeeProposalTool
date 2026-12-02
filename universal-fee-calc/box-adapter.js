@@ -228,7 +228,19 @@
   async function logout() {
     // Flush any unsynced changes BEFORE tearing down the session, so signing
     // out can never strand a save in this browser.
-    try { if (_pending) { clearTimeout(_pushTimer); await pushNow(); } } catch (e) {}
+    /* EVERY store, not just the project book: the caches below are wiped a few
+       lines down, so an unpushed ledger, history, studio, trail or confirmed-book
+       edit would otherwise be gone for good. Capped at 15 s so a stuck upload
+       can never trap someone in a signed-in session. */
+    const flushes = [
+      () => { if (_pending) { clearTimeout(_pushTimer); return pushNow(); } },
+      () => { if (_studioPending) { clearTimeout(_studioTimer); return studioPushNow(); } },
+      () => { if (_revPending) { clearTimeout(_revTimer); return revenuePushNow(); } },
+      () => { if (_histPending) { clearTimeout(_histTimer); return historyPushNow(); } },
+      () => { clearTimeout(_actTimer); return activityPushNow(); },
+      () => { clearTimeout(_confTimer); return confirmPushNow(); },
+    ].map(f => { try { return Promise.resolve(f()).catch(() => {}); } catch (e) { return Promise.resolve(); } });
+    await Promise.race([Promise.all(flushes), new Promise(r => setTimeout(r, 15000))]);
     clearToken();
     try { Store.setRealIdentity(null); } catch (e) {}
     try { Store.clearImpersonation(); } catch (e) {}
@@ -404,10 +416,21 @@
     const token = await ensureToken();
     if (!token) throw new Error('not authenticated');
     const t = (typeof performance !== 'undefined' ? performance.now() : Date.now());
-    const res = await fetch('https://api.box.com/2.0' + path, {
+    let res = await fetch('https://api.box.com/2.0' + path, {
       ...opts,
       headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) },
     });
+    /* 401 before the token's stamped expiry: Box revoked it (a password
+       change, an admin action, a refresh in another browser). Treating it as
+       any other error left the pill on "Not synced" for good with no way back.
+       Spend the refresh token once and retry; if that fails too, the session
+       is genuinely over — say so, and the pill's Sign in is the way back. */
+    if (res.status === 401 && !opts._authRetry) {
+      expireAccessToken();
+      const fresh = await ensureToken();
+      if (!fresh) { emitSync('signedout', 'Your Box session ended — sign in again'); throw new Error('not authenticated'); }
+      return boxFetch(path, { ...opts, _authRetry: true });
+    }
     /* Measure the BODY too, not just the headers. A 304 or a small metadata
        call and a multi-megabyte download look identical until the body is
        drained, and the download is usually the story. Cloning keeps the
@@ -577,6 +600,20 @@
   async function uploadRemote(db, depth) {
     depth = depth || 0;
     if (depth > 5) throw new Error('sync conflict — too many concurrent saves, will retry');
+    /* NEVER UPLOAD WITHOUT A MERGE BASE. With no etag held, If-Match is left
+       off and Box takes whatever we send — every teammate save since this
+       browser last synced, gone. That happens on the cache fast path (the push
+       hook is attached before the background pull lands) and after any failed
+       pull. Look first, merge, then upload with the etag the pull just set.
+       staff.json and the activity shards already do this. */
+    if (!_etag) {
+      const remote = await pullRemote();             // sets _etag and _remoteCount
+      db = mergeDb(remote, db);
+      try {
+        const cur = JSON.parse((window.UFC_Cache ? window.UFC_Cache.get('savills-ppm-fee-db:v1') : localStorage.getItem('savills-ppm-fee-db:v1')) || 'null');
+        Store.hydrateFromRemote(cur ? mergeDb(db, cur) : db);   // a save made while we pulled stays
+      } catch (e) { Store.hydrateFromRemote(db); }
+    }
     const localCount = Object.keys((db && db.projects) || {}).length;
     if (!_forcePush && _remoteCount >= 10 && localCount < _remoteCount * 0.5) {
       throw new Error('Sync blocked to protect data: this browser has ' + localCount + ' projects but Box has ' + _remoteCount + '. Reload the page to re-sync first.');
@@ -736,6 +773,22 @@
     return out;
   }
 
+  /* A failed push is retried on its own when the failure is the kind that
+     clears up: a conflict, a 5xx, a network drop, or a 401 (the access token
+     was revoked early; the retry refreshes it, and if the refresh fails too,
+     the sign-in prompt takes over). Anything else waits for the next save. */
+  function isRetryable(e) {
+    const msg = String(e && e.message);
+    if (/\b401\b/.test(msg)) expireAccessToken();   // so the retry refreshes rather than resending the refused token
+    return /conflict|412|\b401\b|failed: 5\d\d|network|fetch/i.test(msg);
+  }
+  const retryDelay = () => 5000 + Math.random() * 5000;
+  /** The access token was refused (401) before its stamped expiry. Mark it
+      expired so the next ensureToken() refreshes instead of reusing it. */
+  function expireAccessToken() {
+    try { const t = readTok(); if (t && t.access_token) { t.exp = 0; localStorage.setItem(TOK_KEY, JSON.stringify(t)); } } catch (e) {}
+  }
+
   // ---- Debounced push (attached to store via attachRemote) ----
   let _pushTimer = null, _pending = null;
   function schedulePush(db) {
@@ -754,17 +807,28 @@
       await uploadRemote(db);
       emitSync('synced', '');
     } catch (e) {
-      _pending = db;                       // keep the pending data so a retry can flush it
+      /* Keep the data so a retry can flush it — but only if nothing newer
+         arrived while the upload was in flight. Every pending value is the
+         WHOLE book, so a newer one already contains this save; writing the
+         old snapshot back over it would drop the newer edit. */
+      if (!_pending) _pending = db;
       emitSync('error', e.message || 'Sync failed');
       console.warn('Box push failed', e);
       /* "will retry" must be true: re-arm in 5–10 s (jittered) rather than
          waiting for the next save, tab switch or close. */
-      if (/conflict|412|failed: 5\d\d|network|fetch/i.test(String(e && e.message))) {
+      if (isRetryable(e)) {
         clearTimeout(_pushTimer);
-        _pushTimer = setTimeout(pushNow, 5000 + Math.random() * 5000);
+        _pushTimer = setTimeout(pushNow, retryDelay());
       }
     }
   }
+  /* Test seam for tests.html — module state the push paths depend on, and a
+     way to put it back so a test's retry timer never fires into the next test. */
+  Box._test = {
+    schedulePush, boxFetch,
+    pending: () => _pending,
+    reset() { clearTimeout(_pushTimer); _pushTimer = null; _pending = null; _etag = null; },
+  };
   // Manual "Sync now": flush pending, or re-push the current local db if nothing is pending.
   async function syncNow() {
     let db = _pending;
@@ -965,7 +1029,13 @@
     if (!_studioPending) return;
     const tok = await ensureToken(); if (!tok) return;
     const s = _studioPending; _studioPending = null;
-    try { await uploadStudio(s); } catch (e) { _studioPending = s; console.warn('studio push failed', e); }
+    try { await uploadStudio(s); }
+    catch (e) {
+      if (!_studioPending) _studioPending = s;               // a newer save already holds everything this one did
+      console.warn('studio push failed', e);
+      emitSync('error', 'Studio not saved to Box yet' + (isRetryable(e) ? ' — retrying' : ': ' + (e.message || e)));
+      if (isRetryable(e)) { clearTimeout(_studioTimer); _studioTimer = setTimeout(studioPushNow, retryDelay()); }
+    }
   }
   Box.pullStudio = pullStudio;
   /** Cheap change check: compares the remote etag to the one we last saw;
@@ -1111,7 +1181,13 @@
     if (!_revPending) return;
     const tok = await ensureToken(); if (!tok) return;
     const r = _revPending; _revPending = null;
-    try { await uploadRevenue(r); } catch (e) { _revPending = r; console.warn('revenue push failed', e); }
+    try { await uploadRevenue(r); }
+    catch (e) {
+      if (!_revPending) _revPending = r;               // a newer save already holds everything this one did
+      console.warn('revenue push failed', e);
+      emitSync('error', 'Revenue ledger not saved to Box yet' + (isRetryable(e) ? ' — retrying' : ': ' + (e.message || e)));
+      if (isRetryable(e)) { clearTimeout(_revTimer); _revTimer = setTimeout(revenuePushNow, retryDelay()); }
+    }
   }
   Box.pullRevenue = pullRevenue;
   /** The daily Clockify drop, if the scheduled job has written one:
@@ -1251,7 +1327,13 @@
     if (!_histPending) return;
     const tok = await ensureToken(); if (!tok) return;
     const h = _histPending; _histPending = null;
-    try { await uploadHistory(h); } catch (e) { _histPending = h; console.warn('history push failed', e); }
+    try { await uploadHistory(h); }
+    catch (e) {
+      if (!_histPending) _histPending = h;               // a newer save already holds everything this one did
+      console.warn('history push failed', e);
+      emitSync('error', 'Revenue history not saved to Box yet' + (isRetryable(e) ? ' — retrying' : ': ' + (e.message || e)));
+      if (isRetryable(e)) { clearTimeout(_histTimer); _histTimer = setTimeout(historyPushNow, retryDelay()); }
+    }
   }
   /** Load history.json into the local store and start mirroring writes back.
       Idempotent — the Revenue Diff tab calls it every time it opens. */
@@ -1431,10 +1513,13 @@
     const months = Store.dirtyActivityShards();
     if (!months.length) return;
     _actPushing = (async () => {
+      let failed = null;
       for (const m of months) {
         try { await uploadActShard(m); }
-        catch (e) { console.warn('activity shard push failed (it stays queued)', m, e); }
+        catch (e) { failed = e; console.warn('activity shard push failed (it stays queued)', m, e); }
       }
+      // It stays queued — and now it also goes again on its own, not at the next log entry.
+      if (failed && isRetryable(failed)) { clearTimeout(_actTimer); _actTimer = setTimeout(activityPushNow, retryDelay()); }
     })().finally(() => { _actPushing = null; });
     return _actPushing;
   }
@@ -2233,9 +2318,25 @@
       if (Array.isArray(needs) && needs.length) Box.ensureStores(needs);
     } catch (e) { /* a page that declares nothing is the common case */ }
 
+    /* Identity decides what the access wall lets through. If it cannot be
+       confirmed, the store would fall back to the identity cached in
+       localStorage — on a shared machine, the LAST person's — and render their
+       book. One retry for a blip; after that, forget the cached identity and
+       ask for sign-in rather than guess who this is. */
     let me = null;
-    try { me = await getIdentity(); Store.setRealIdentity({ username: me.login, name: me.name }); }
-    catch (e) { console.warn('identity failed', e); }
+    for (let attempt = 0; attempt < 2 && !me; attempt++) {
+      try { me = await getIdentity(); }
+      catch (e) {
+        console.warn('identity failed', e);
+        if (attempt === 0) await new Promise(r => setTimeout(r, 800));
+      }
+    }
+    if (!me || !me.login) {
+      try { Store.setRealIdentity(null); } catch (e) {}
+      emitSync('signedout', 'Could not confirm who is signed in — sign in again');
+      return BOX_CONFIG.testMode ? { ok: false, needsDevToken: true } : { ok: false, needsLogin: true };
+    }
+    Store.setRealIdentity({ username: me.login, name: me.name });
     Perf.phase('identity');
     // Anything the outbox still owes from an earlier page goes now, off the critical path.
     setTimeout(() => { Box.flushNotify().catch(() => {}); }, 3000);
