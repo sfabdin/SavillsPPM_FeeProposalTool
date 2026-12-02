@@ -299,8 +299,14 @@
       v.cleanups[key] = { at: new Date().toISOString(), by: cu.username || '', projects: (res && res.projects || []).length, lines: (res && res.lines) || 0 };
       ran.push({ key, res });
     });
-    if (!ran.length) return [];
+    /* The 120-day tombstone sweep lives here, not in boot. Run on every page
+       in every browser, it made read-only pages upload projects.json, from
+       members' browsers, before their copy had necessarily caught up. Here it
+       runs once the real book has landed, in a leadership admin's browser. */
+    const purged = sweepTombstones(db);
+    if (!ran.length && !purged) return [];
     writeDb(db);
+    if (purged) ran.push({ key: 'tombstones', res: { purged } });
     ran.forEach(({ key, res }) => {
       if (key === 'pt-splits-2026-09') logSystem('pt-months-cleanup', { lines: res.lines, projects: res.projects.map(x => x.name) });
       if (key === 'demo-rows-2026-09') res.projects.forEach(x => logActivity('delete', x.id, { name: x.name, demo: true }));
@@ -1282,41 +1288,64 @@
     assertWritable();
     const db = readDb();
     const p = db.projects[id];
-    if (!p) return;
+    if (!p || p._deleted) return;          // already a tombstone: re-deleting would bury the kept record
     const now = new Date().toISOString();
     db.projects[id] = {
       id, _deleted: true, deletedAt: now, updatedAt: now,
       deletedBy: (getCurrentUser() && getCurrentUser().username) || null,
-      // keep a minimal stub for audit/undelete; drop the heavy payload
+      // name and client stay readable for the audit trail and the Change Log
       project: { name: (p.project && p.project.name) || '', client: (p.project && p.project.client) || '' },
+      /* The whole record as it was, for the 120 days the tombstone lives, so
+         restoreDeleted can actually restore. Without it there was nothing to
+         bring back, and the function quietly purged instead. Deletes are rare;
+         the weight is one record each, and purgeTombstones sheds it. */
+      was: p,
     };
     writeDb(db);
     logActivity('delete', id, { name: db.projects[id].project.name });
   }
 
-  /** Undo a soft-delete within the retention window (tombstone still present). */
+  /** Undo a soft-delete within the retention window (tombstone still present).
+      Returns the restored record, or null when there is nothing to restore —
+      a tombstone made before deletes kept the record carries only name and
+      client; that one is left exactly as it is (it is still the deletion's
+      proof for the merge) and must be recovered from a Box backup. */
   function restoreDeleted(id) {
+    assertWritable();
     const db = readDb();
     const p = db.projects[id];
-    if (p && p._deleted) {
-      delete db.projects[id]; writeDb(db);
-      logActivity('purge', id, { name: (p.project && p.project.name) || '' });
+    if (!p || !p._deleted) return null;
+    if (!p.was || typeof p.was !== 'object') {
+      console.warn('restoreDeleted: this tombstone predates kept records — restore it from a Box backup of projects.json');
+      return null;
     }
-    return null;
+    // Strictly newer than the tombstone, so the restore wins the Box merge on every device.
+    const now = new Date().toISOString();
+    const rec = { ...p.was, id, updatedAt: now > (p.updatedAt || '') ? now : new Date(Date.parse(p.updatedAt) + 1).toISOString() };
+    delete rec._deleted; delete rec.deletedAt; delete rec.deletedBy; delete rec.was;
+    db.projects[id] = rec;
+    writeDb(db);
+    logActivity('restore', id, { name: (rec.project && rec.project.name) || '' });
+    return rec;
   }
 
   /** Sweep tombstones older than `days` (default 120) so the file doesn't grow
      unbounded. Runs once on load. */
   function purgeTombstones(days) {
-    const cutoff = Date.now() - (days || 120) * 86400000;
     const db = readDb();
+    const purged = sweepTombstones(db, days);
+    if (purged) writeDb(db);
+    return purged;
+  }
+  /** The sweep itself, on a db in hand — runDataCleanups folds it into its one write. */
+  function sweepTombstones(db, days) {
+    const cutoff = Date.now() - (days || 120) * 86400000;
     let purged = 0;
-    Object.entries(db.projects).forEach(([id, p]) => {
-      if (p._deleted && p.deletedAt && new Date(p.deletedAt).getTime() < cutoff) {
+    Object.entries(db.projects || {}).forEach(([id, p]) => {
+      if (p && p._deleted && p.deletedAt && new Date(p.deletedAt).getTime() < cutoff) {
         delete db.projects[id]; purged++;
       }
     });
-    if (purged) writeDb(db);
     return purged;
   }
 
@@ -1407,6 +1436,8 @@
     if (prevStatus === status) return;                 // no transition this save → don't capture
     record.versions = record.versions || [];
     record.versions.push(buildVersion(record, { label: milestone, auto: true }));
+    // Same cap saveVersion applies — milestones were the one way past it.
+    if (record.versions.length > VERSIONS_KEEP) record.versions = record.versions.slice(-VERSIONS_KEEP);
   }
 
   function listVersions(project) {
@@ -3206,7 +3237,9 @@
       dated backup file. */
   function snapshotBook(records, catalog) {
     const all = Array.isArray(records) ? records : Object.values(records || {});
-    const live = all.filter(p => p && p.project && !p.project.deletedAt);
+    // Tombstones carry `_deleted` at the top level (and a name-only stub as
+    // `project`), so `project.deletedAt` let every one through as a rating-5 row.
+    const live = all.filter(p => p && p.project && !p._deleted && !p.project.deletedAt);
     /* Change orders fold into their parent's revised curve, exactly as
        Revenue Projections does — never as rows of their own. The index is
        built from THIS book so a CO approved after the backup was taken

@@ -178,8 +178,16 @@
   }
 
   window.ufcReady = run().then((r) => {
-    // Normalize local cache: run schema migrations + sweep old tombstones once.
-    try { if (window.UFC_Store) { window.UFC_Store.runMigrations(); window.UFC_Store.purgeTombstones(); } } catch (e) {}
+    /* Normalize local cache: run schema migrations. The old-tombstone sweep
+       runs with the one-time cleanups, in an admin's browser after the book
+       has landed (store.js runDataCleanups) — never on every page load, where
+       it made read-only pages upload. Local-only mode has no Box to protect. */
+    try {
+      if (window.UFC_Store) {
+        window.UFC_Store.runMigrations();
+        if (r && r.backend === 'local') window.UFC_Store.purgeTombstones();
+      }
+    } catch (e) {}
     try { document.dispatchEvent(new CustomEvent('ufc:ready', { detail: r })); } catch (e) {}
     if (r && r.backend === 'box') startLiveRefresh();
     return r;

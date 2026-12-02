@@ -580,6 +580,58 @@
     return !S.allProjectsRaw()[p.id] || 'old tombstone was not purged';
   });
 
+  test('Data · tombstones', 'restoreDeleted brings the record back, newer than the tombstone', () => {
+    const p = S.saveProject(base({ project: { name: 'Restore me', client: 'Acme', status: 'active' } }));
+    S.deleteProject(p.id);
+    const tomb = S.allProjectsRaw()[p.id];
+    if (!tomb || !tomb._deleted || !tomb.was) return 'tombstone did not keep the record';
+    const back = S.restoreDeleted(p.id);
+    if (!back) return 'restoreDeleted returned null';
+    const got = S.getProject(p.id);
+    if (!got || got.project.name !== 'Restore me') return 'record not readable after restore';
+    if (got._deleted || got.was) return 'restored record still carries tombstone fields';
+    if (!(got.updatedAt > tomb.updatedAt)) return 'restore must be newer than the tombstone so it wins the merge';
+    return S.listProjects().some(x => x.id === p.id) || 'restored project missing from listProjects';
+  });
+
+  test('Data · tombstones', 'restoreDeleted on an old name-only tombstone leaves it alone', () => {
+    const p = S.saveProject(base());
+    S.deleteProject(p.id);
+    const raw = S.allProjectsRaw();
+    delete raw[p.id].was;                         // what tombstones looked like before they kept the record
+    localStorage.setItem('savills-ppm-fee-db:v1', JSON.stringify({ schemaVersion: 2, projects: raw, activity: [] }));
+    if (S.restoreDeleted(p.id) !== null) return 'expected null — there is nothing to restore';
+    const still = S.allProjectsRaw()[p.id];
+    return (still && still._deleted === true) || 'the tombstone was purged (it must stay as the deletion proof)';
+  });
+
+  test('Data · tombstones', 'the old-tombstone sweep runs with the admin cleanups', () => {
+    const prev = S.getRealIdentity();
+    try {
+      S.setRealIdentity({ username: 'esobel@savills.us', name: 'Emily Sobel' });
+      const p = S.saveProject(base());
+      S.deleteProject(p.id);
+      const raw = S.allProjectsRaw();
+      raw[p.id].deletedAt = '2000-01-01T00:00:00Z';
+      localStorage.setItem('savills-ppm-fee-db:v1', JSON.stringify({ schemaVersion: 2, projects: raw, activity: [] }));
+      const ran = S.runDataCleanups();
+      if (!ran.some(r => r.key === 'tombstones')) return 'cleanups did not report the sweep: ' + JSON.stringify(ran.map(r => r.key));
+      return !S.allProjectsRaw()[p.id] || 'old tombstone survived the admin cleanup';
+    } finally { S.setRealIdentity(prev); }
+  });
+
+  test('Data · versions', 'a status milestone cannot push versions past the cap', () => {
+    const p = S.saveProject(base({ project: { name: 'Capped', client: 'Acme', status: 'draft' } }));
+    for (let i = 0; i < 25; i++) S.saveVersion(p.id, { label: 'v' + i });
+    const r = S.getProject(p.id);
+    if ((r.versions || []).length !== 25) return 'setup: expected 25 versions, got ' + (r.versions || []).length;
+    r.project.status = 'submitted';
+    S.saveProject(r, { force: true });
+    const after = S.getProject(p.id).versions || [];
+    if (after.length !== 25) return 'expected 25 after the milestone, got ' + after.length;
+    return after[after.length - 1].label === 'Submitted' || 'the milestone was not the newest version';
+  });
+
   /* ============ DATA LAYER: migrations ============ */
 
   test('Data · migrations', 'v1 db upgrades to current schema + gains activity[]', () => {
@@ -2827,6 +2879,19 @@
       return eq(s.projects, 1, 'rows') && eq(s.totals['2026-03'], 1000, 'the tombstone must not add revenue');
     });
 
+    test('RevDiff', 'a real tombstone (_deleted, name-only stub) is left out of the snapshot', () => {
+      // What deleteProject actually writes: `_deleted` at the top level and a
+      // name-only `project` with no deletedAt of its own.
+      const tomb = { id: 'y', _deleted: true, deletedAt: '2026-02-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z',
+                     project: { name: 'Gone', client: 'C' }, was: mkP('y', 1, '2026-03', 777) };
+      const s = S.snapshotBook([mkP('a', 1, '2026-03', 1000), tomb], null);
+      // Checked one at a time: eq() returns a truthy message on failure, so an && chain only tests its last link.
+      if (s.rows.some(r => r.id === 'y')) return 'the tombstone became a row';
+      if (s.projects !== 1) return 'rows: ' + s.projects;
+      if (s.skipped !== 0) return 'skipped ' + s.skipped + ' (a tombstone is not a malformed record)';
+      return eq(s.totals['2026-03'], 1000, 'the tombstone must not add revenue');
+    });
+
     test('RevDiff', 'one malformed record costs only itself, not the whole snapshot', () => {
       // An old backup is the ONLY copy of that day — a single bad record
       // must never take the rest of the book down with it.
@@ -3681,6 +3746,93 @@
         if (local !== 'Alpha (edited here, newer)|Beta (only in Box)') return 'local book after merge: ' + local;
         if (Box.syncState.state !== 'synced') return 'sync state ' + Box.syncState.state + ' · ' + Box.syncState.message;
         return true;
+      } finally {
+        window.fetch = realFetch; Box.config.testMode = false;
+        try { sessionStorage.removeItem('ufc_box_devtoken'); } catch (e) {}
+      }
+    });
+
+    /* A browser that holds no etag (the push hook is attached before the
+       background pull lands on the cache fast path) must look before it
+       writes: pull, merge, then upload WITH the etag. A blind upload replaces
+       every teammate save since this browser last synced. */
+    testAsync('Box sync', 'with no etag held, the upload pulls and merges first, then sends If-Match', async () => {
+      if (!Box || !Box._test) return 'box adapter test seam not loaded';
+      const realFetch = window.fetch;
+      const calls = [];
+      const remote = { schemaVersion: 2, projects: { ne_b: rec('ne_b', 'Teammate save (only in Box)', stamp(2)) }, activity: [] };
+      window.fetch = async (url, opts) => {
+        opts = opts || {}; const u = String(url);
+        calls.push({ url: u, opts });
+        if (/upload\.box\.com/.test(u) && opts.method === 'POST') return new Response(JSON.stringify({ entries: [{ etag: '8' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (/api\.box\.com\/2\.0\/files\/\d+\/content/.test(u)) return new Response(JSON.stringify(remote), { status: 200, headers: { etag: '"7"', 'content-type': 'application/json' } });
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+      try {
+        Box._test.reset();
+        Box.config.testMode = true; Box.setTestToken('test-token');
+        freshBook([rec('ne_a', 'My save', stamp(3))]);
+        await Box.syncNow();
+        const firstPull = calls.findIndex(c => /api\.box\.com\/2\.0\/files\/\d+\/content/.test(c.url));
+        const firstPost = calls.findIndex(c => /upload\.box\.com/.test(c.url));
+        if (firstPull < 0 || firstPost < 0 || firstPull > firstPost) return 'expected a pull before the upload';
+        const post = calls[firstPost];
+        if ((post.opts.headers || {})['If-Match'] !== '7') return 'upload went without the pulled etag: ' + (post.opts.headers || {})['If-Match'];
+        const sent = JSON.parse(await post.opts.body.get('file').text());
+        const names = Object.values(sent.projects).map(p => p.project.name).sort().join('|');
+        if (names !== 'My save|Teammate save (only in Box)') return 'uploaded book was ' + names;
+        const local = S.listProjects().map(p => p.project.name).sort().join('|');
+        return local === 'My save|Teammate save (only in Box)' || 'local book after the merge: ' + local;
+      } finally {
+        window.fetch = realFetch; Box.config.testMode = false; Box._test.reset();
+        try { sessionStorage.removeItem('ufc_box_devtoken'); } catch (e) {}
+      }
+    });
+
+    /* A save that arrives while an upload is in flight is the newest whole
+       book. If the upload then fails, the OLD snapshot must not be written
+       back over it — that silently dropped the newer edit. */
+    testAsync('Box sync', 'a failed push never overwrites a newer save queued during the upload', async () => {
+      if (!Box || !Box._test) return 'box adapter test seam not loaded';
+      const realFetch = window.fetch;
+      const newer = { schemaVersion: 2, projects: { fp_a: rec('fp_a', 'Newer edit', stamp(5)) }, activity: [] };
+      window.fetch = async (url, opts) => {
+        opts = opts || {}; const u = String(url);
+        if (/upload\.box\.com/.test(u) && opts.method === 'POST') {
+          Box._test.schedulePush(newer);           // the user saves again mid-upload
+          return new Response('', { status: 503 });
+        }
+        if (/api\.box\.com\/2\.0\/files\/\d+\/content/.test(u)) return new Response(JSON.stringify({ schemaVersion: 2, projects: {}, activity: [] }), { status: 200, headers: { etag: '"3"', 'content-type': 'application/json' } });
+        return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+      try {
+        Box._test.reset();
+        Box.config.testMode = true; Box.setTestToken('test-token');
+        freshBook([rec('fp_a', 'Older edit', stamp(4))]);
+        await Box.syncNow();
+        const p = Box._test.pending();
+        if (!p) return 'nothing pending after a failed push — the save would be lost';
+        const name = p.projects && p.projects.fp_a && p.projects.fp_a.project.name;
+        if (name !== 'Newer edit') return 'pending slot holds "' + name + '" — the older snapshot overwrote the newer save';
+        return Box.syncState.state === 'error' || 'sync state ' + Box.syncState.state;
+      } finally {
+        window.fetch = realFetch; Box.config.testMode = false; Box._test.reset();
+        try { sessionStorage.removeItem('ufc_box_devtoken'); } catch (e) {}
+      }
+    });
+
+    /* A 401 is a refused token, not a dead network: spend the refresh once
+       and try again, instead of failing forever. */
+    testAsync('Box sync', 'a 401 from Box is retried once with a fresh token', async () => {
+      if (!Box || !Box._test) return 'box adapter test seam not loaded';
+      const realFetch = window.fetch;
+      let n = 0;
+      window.fetch = async () => { n++; return n === 1 ? new Response('', { status: 401 }) : new Response('{"ok":1}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+      try {
+        Box.config.testMode = true; Box.setTestToken('test-token');
+        const res = await Box._test.boxFetch('/users/me');
+        if (n !== 2) return 'expected 2 requests (401, then the retry), saw ' + n;
+        return res.status === 200 || 'retry returned ' + res.status;
       } finally {
         window.fetch = realFetch; Box.config.testMode = false;
         try { sessionStorage.removeItem('ufc_box_devtoken'); } catch (e) {}
