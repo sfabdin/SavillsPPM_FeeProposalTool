@@ -78,6 +78,8 @@
     _feeCache.set(key, val);
     return val;
   }
+  /** Average team size: FTE-months over the months of the project's timeline. */
+  function avgFte(p, fin) { let n = 0; try { n = (STORE.enumerateMonths(p.timeline || {}) || []).length; } catch (e) {} return n ? (fin.fteMonths || 0) / n : 0; }
   function computeProjectFee(p) {
     // The row is what the CLIENT is billed: fee (imported or staffed) + broker
     // on top + pass-through billed through Savills — the calculator's headline.
@@ -460,7 +462,7 @@
         ? `<div class="pfee">${fmtMoneyFull(rowTotal(fin, rc))}</div>
            <div class="pfee-sub">${fmtMoneyFull(rc.baselineNet)} ${coSign} ${rc.coCount} CO${rc.coCount === 1 ? '' : 's'}</div>${notes ? `<div class="pfee-sub pfee-notes">${notes}</div>` : ''}`
         : `<div class="pfee">${fmtMoneyFull(fin.net)}</div>
-           <div class="pfee-sub">${notes ? `<span class="pfee-notes">${notes}</span>` : `${fin.fteMonths.toFixed(1)} fte-mo`}</div>`;
+           <div class="pfee-sub">${notes ? `<span class="pfee-notes">${notes}</span>` : `<span title="${fin.fteMonths.toFixed(1)} FTE-months over the timeline">${avgFte(p, fin).toFixed(2)} fte / mo</span>`}</div>`;
       const amends = pj.amendsId ? STORE.getProject(pj.amendsId) : null;
       const amendsTxt = amends ? ` · amends ${esc((amends.project && amends.project.name) || '')}` : '';
       const nameSub = hasCOs
@@ -714,7 +716,7 @@
     const cols = [
       ['Client', 24], ['Project', 34], ['Location', 18], ['Status', 14],
       ['Industry', 18], ['Project type', 22], ['Lead PE', 18],
-      ['Period', 18], ['Total fee', 14], ['Pass-through cost', 16], ['Fee share', 12], ['FTE-months', 12], ['Last updated', 14],
+      ['Period', 18], ['Total fee', 14], ['Pass-through cost', 16], ['Fee share', 12], ['Avg FTE / mo', 12], ['FTE-months', 12], ['Last updated', 14],
     ];
     cols.forEach((c, i) => { ws.getColumn(i + 1).width = c[1]; });
     const head = ws.getRow(4);
@@ -723,7 +725,7 @@
       cell.value = c[0];
       cell.font = { name: 'Calibri', bold: true, color: { argb: WHITE } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } };
-      cell.alignment = { horizontal: i >= 8 && i <= 11 ? 'right' : 'left' };
+      cell.alignment = { horizontal: i >= 8 && i <= 12 ? 'right' : 'left' };
     });
 
     let net = 0, fte = 0, pass = 0, broker = 0;
@@ -741,11 +743,12 @@
         pj.location || '',
         STORE.STATUS_LABELS[pj.status] || pj.status || '',
         pj.industry || '', pj.projectType || '', pj.lead || '',
-        fmtPeriod(p), rowNet || 0, fin.passCost || 0, fin.broker || 0, +(fin.fteMonths || 0).toFixed(1),
+        fmtPeriod(p), rowNet || 0, fin.passCost || 0, fin.broker || 0, +avgFte(p, fin).toFixed(2), +(fin.fteMonths || 0).toFixed(1),
         p.updatedAt ? new Date(p.updatedAt).toLocaleDateString() : '',
       ]);
       [9, 10, 11].forEach((i) => { r.getCell(i).numFmt = '"$"#,##0'; });
-      r.getCell(12).numFmt = '#,##0.0';
+      r.getCell(12).numFmt = '#,##0.00';
+      r.getCell(13).numFmt = '#,##0.0';
       r.getCell(2).font = { name: 'Calibri', bold: true, color: { argb: NAVY } };
       if (STORE.isPlaceholder && STORE.isPlaceholder(p)) {
         // Carry the estimate caveat into the workbook — a badge that only
@@ -755,11 +758,11 @@
       }
     });
 
-    const tot = ws.addRow(['TOTAL', '', '', '', '', '', '', '', net, pass, broker, +fte.toFixed(1), '']);
+    const tot = ws.addRow(['TOTAL', '', '', '', '', '', '', '', net, pass, broker, '', +fte.toFixed(1), '']);
     tot.eachCell((c) => { c.font = { name: 'Calibri', bold: true, color: { argb: NAVY } }; });
     [9, 10, 11].forEach((i) => { tot.getCell(i).numFmt = '"$"#,##0'; });
-    tot.getCell(12).numFmt = '#,##0.0';
-    [9, 10, 11, 12].forEach((i) => { tot.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YEL } }; });
+    tot.getCell(13).numFmt = '#,##0.0';
+    [9, 10, 11, 12, 13].forEach((i) => { tot.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: YEL } }; });
     tot.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: CREAM } };
 
     const buf = await wb.xlsx.writeBuffer();

@@ -232,6 +232,7 @@ window.UFC_buildAndDownloadExcel = async function () {
   s1.getRow(row).height = 24;
   row++;
   const summary = [
+    ['Avg. FTE / month',         `IF(${months.length}=0,0,'Phase Matrix'!total_fte_months/${months.length})`, '0.00" fte/mo"'],
     ['Total FTE-months',         `'Phase Matrix'!total_fte_months`,         '0.0" fte-mo"'],
     ['Gross fee · published',    `'Phase Matrix'!gross_fee`,                '"$"#,##0'],
     ['Less Rate Lock credit',    `-'Phase Matrix'!lock_credit`,             '"$"#,##0'],
