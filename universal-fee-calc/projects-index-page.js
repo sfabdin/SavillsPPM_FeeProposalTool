@@ -37,8 +37,7 @@
     return n < 0 ? '(' + s + ')' : s;      // finance convention: negatives in parens
   }
   function fmtMoneyFull(n) {
-    if (!n) return '$0';
-    return (n < 0 ? '($' : '$') + Math.abs(Math.round(n)).toLocaleString() + (n < 0 ? ')' : '');
+    return window.UFC_UI.money(n || 0);
   }
   function fmtDate(iso) {
     if (!iso) return '—';

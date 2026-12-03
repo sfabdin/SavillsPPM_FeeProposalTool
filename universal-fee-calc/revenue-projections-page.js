@@ -12,10 +12,8 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
-  const fmtFull = (n) => (n < 0 ? '-' : '') + '$' + Math.round(Math.abs(n)).toLocaleString();
-  // One formatter, made once: toLocaleString with options builds a new one on every call, and this runs for every cell.
-  const EXACT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const fmtExact = (n) => (n < 0 ? '-' : '') + '$' + EXACT.format(Math.abs(n));
+  const fmtFull = (n) => window.UFC_UI.money(n || 0);
+  const fmtExact = (n) => window.UFC_UI.money(n || 0, { cents: true });   // the shared formatter is built once, not per cell
   function fmtK(n) {
     if (!n) return '';
     const k = Math.abs(n) / 1000;

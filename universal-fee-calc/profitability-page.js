@@ -26,8 +26,8 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const esc = window.UFC_UI.esc;
-  const fmtD = (n) => (n < 0 ? '−' : '') + '$' + Math.abs(Math.round(n)).toLocaleString();
-  const fmtK = (n) => { if (!n) return ''; const k = n / 1000; return Math.abs(k) >= 1000 ? '$' + (k / 1000).toFixed(1) + 'M' : '$' + (Math.abs(k) >= 100 ? Math.round(k) : k.toFixed(1)) + 'K'; };
+  const fmtD = (n) => window.UFC_UI.money(n || 0);
+  const fmtK = (n) => { if (!n) return ''; const k = Math.abs(n) / 1000; const s = k >= 1000 ? '$' + (k / 1000).toFixed(1) + 'M' : '$' + (k >= 100 ? Math.round(k) : k.toFixed(1)) + 'K'; return n < 0 ? '(' + s + ')' : s; };
   let toastT = null;
   function toast(msg) { const el = $('#toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 3200); }
 

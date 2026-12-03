@@ -20,7 +20,7 @@
   'use strict';
   const S = () => window.UFC_Store;
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const fmtFull = (n) => (n < 0 ? '-' : '') + '$' + Math.round(Math.abs(n)).toLocaleString();
+  const fmtFull = (n) => window.UFC_Store.fmtMoney(n || 0);
   const NAVY = 'FF25273A', YEL = 'FFFFDF00', TEAL = 'FF0E7C7B', CREAM = 'FFEEE8E3', STEEL = 'FF79828C', WHITE = 'FFFFFFFF', HAIR = 'FFE2DFDA';
   const RCOL = { 1: 'FF1F8A5B', 2: 'FF3AA95C', 3: 'FFD9A300', 4: 'FFD2691E', 5: STEEL, 6: STEEL, 7: STEEL };
 

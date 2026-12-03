@@ -1142,7 +1142,7 @@
     const L3s = atContract ? 'hours × the rate the role bills at' : 'hours × cost rate';
     const marginWord = atContract ? 'Realization' : 'Margin';
     const _fmtHours = fmtH;
-    const fmtD = (n) => (n < 0 ? '−' : '') + '$' + Math.abs(Math.round(n)).toLocaleString();
+    const fmtD = (n) => window.UFC_UI.money(n || 0);
     {
       const fmtH = dollars ? fmtD : _fmtHours;   // shadow: every figure below follows the unit toggle
       const noRate = new Set(); const _rateCache = {};

@@ -10,8 +10,9 @@
    window.UFC_UI.MONTHS            — ['Jan', …, 'Dec']
    window.UFC_UI.ymLabel('2026-09')   → 'Sep-26'   (the one month format)
    window.UFC_UI.monthLabel(2026, 9)  → 'Sep-26'
-   window.UFC_UI.fmtMoney(n)       — '$1,234' · negatives '-$1,234' · null '—'
-   window.UFC_UI.fmtMoneyFull(n)   — '$1,234.56'
+   window.UFC_UI.money(n, opts)    — '$1,234' · negatives '($1,234)' · null '—'
+                                     opts.cents → '$1,234.56' · opts.blank → text for null
+                                     opts.zero → text for an amount that rounds to nothing
    window.UFC_UI.debounce(fn, ms)
    window.UFC_UI.emptyState({ title, body, actions: [{ label, href }] })
                                    — HTML for a page that has nothing to show yet
@@ -101,15 +102,24 @@
     const p = /^(\d{4})-(\d{1,2})$/.exec(String(ym || ''));
     return p ? monthLabel(p[1], p[2]) : '—';
   }
-  function fmtMoney(n) {
-    if (n == null || n === '' || isNaN(n)) return '—';
-    const v = Math.round(Number(n));
-    return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US');
-  }
-  function fmtMoneyFull(n) {
-    if (n == null || n === '' || isNaN(n)) return '—';
+  /* THE money format, for every page: dollars with thousands separators,
+     a negative in parentheses (finance style), nothing-to-show as an
+     em-dash. Before December 2026 a dozen pages each carried their own
+     copy and between them used three different negative signs. A signed
+     CHANGE ("+$500" / "−$500") is a different thing and pages still build
+     those themselves; so do the compact $K / $M grids, which follow the
+     same parentheses rule. store.fmtMoney gives the same text for code
+     that runs where this file is not loaded. */
+  const WHOLE = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+  const CENTS = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function money(n, opts) {
+    const o = opts || {};
+    if (n == null || n === '' || isNaN(n)) return o.blank != null ? o.blank : '—';
     const v = Number(n);
-    return (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (o.zero != null && Math.abs(v) < (o.cents ? 0.005 : 0.5)) return o.zero;
+    const digits = o.cents ? CENTS.format(Math.abs(v)) : WHOLE.format(Math.abs(Math.round(v)));
+    const shown = '$' + digits;
+    return (v < 0 && /[1-9]/.test(digits)) ? '(' + shown + ')' : shown;
   }
 
   /* An empty page should say why it is empty and what to do next, in the
@@ -146,5 +156,5 @@
     window.addEventListener('unhandledrejection', (ev) => onMaintenance(ev.reason, ev));
   } catch (e) {}
 
-  window.UFC_UI = { toast, debounce, esc, MONTHS, monthLabel, ymLabel, fmtMoney, fmtMoneyFull, emptyState };
+  window.UFC_UI = { toast, debounce, esc, MONTHS, monthLabel, ymLabel, money, emptyState };
 })();

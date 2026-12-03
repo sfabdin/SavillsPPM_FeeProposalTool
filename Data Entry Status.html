@@ -129,7 +129,7 @@
   const STORE = window.UFC_Store;
   const CATALOG = window.RATES_CATALOG;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const fmtMoney = (n) => n ? '$' + Math.round(n).toLocaleString() : '—';
+  const fmtMoney = (n) => n ? window.UFC_UI.money(n) : '—';
 
   let search = '';
   let onlyIncomplete = false;

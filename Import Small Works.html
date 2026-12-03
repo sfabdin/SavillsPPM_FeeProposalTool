@@ -100,7 +100,7 @@
   const STORE = window.UFC_Store, SW = window.UFC_SmallWorks;
   const $ = (s) => document.querySelector(s), $$ = (s) => Array.from(document.querySelectorAll(s));
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const fmt = (n) => (n < 0 ? '−' : '') + '$' + Math.round(Math.abs(n)).toLocaleString();
+  const fmt = (n) => window.UFC_UI.money(n || 0);
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const ymL = (k) => k ? MON[+k.slice(5) - 1] + ' ' + k.slice(0, 4) : '—';
   const KINDS = [['all', 'Everything'], ['new', 'New'], ['update', 'Update'], ['close', 'Close'], ['cancel', 'Cancel'], ['same', 'Unchanged'], ['skip', 'Skipped'], ['missing', 'Not in export']];

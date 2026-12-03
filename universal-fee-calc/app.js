@@ -97,13 +97,9 @@
 
   /* ---------- Helpers ---------- */
   const uid = () => 'r' + Math.random().toString(36).slice(2, 9);
-  const fmtMoney = (n) => {
-    if (!n || Math.abs(n) < 0.5) return '$0';
-    const sign = n < 0 ? '-' : '';
-    return sign + '$' + Math.abs(Math.round(n)).toLocaleString();
-  };
+  const fmtMoney = (n) => window.UFC_UI.money(n || 0);
   const fmtMoneyDecimal = (n) => '$' + (Math.round(n * 100) / 100).toFixed(2);
-  const fmtMoneyCents = (n) => { const sign = n < 0 ? '-' : ''; return sign + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  const fmtMoneyCents = (n) => window.UFC_UI.money(n || 0, { cents: true });
   /** Trim a number for display: up to 6 decimals, no trailing zeros. Keeps the
       stored value exact while showing a readable string (e.g. 12.345678). */
   const trimNum = (n) => { if (n == null || isNaN(n)) return ''; return parseFloat(Number(n).toFixed(6)).toString(); };

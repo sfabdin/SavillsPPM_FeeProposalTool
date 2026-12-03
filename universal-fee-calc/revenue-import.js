@@ -35,7 +35,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = window.UFC_UI.esc;
-  const money = (n) => (n == null || isNaN(n)) ? '—' : (n < 0 ? '−$' : '$') + Math.abs(Math.round(n)).toLocaleString();
+  const money = (n) => window.UFC_UI.money(n);
   const uid = () => 'proj_' + Math.random().toString(36).slice(2, 11);
 
   /* ---------- token-based name matching ---------- */
