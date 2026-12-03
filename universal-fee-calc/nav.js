@@ -28,7 +28,7 @@
       desc: 'Benchmark a proposal against a cohort, or compare up to five side by side — fee, team mix, rates, scope.' },
     { href: 'Proposal Analytics.html',       label: 'Proposal Analytics',  group: 'Pursue & price',
       desc: 'Pipeline and win/loss analytics — where proposals come from and why we win or lose.' },
-    // ── 2 · Plan the people (admin) ──
+    // ── 2 · Plan the people (everyone: a revenue leader gets it scoped to their team) ──
     { href: 'Staffing Matrix.html',          label: 'Staffing, Bandwidth & Clockify', group: 'Plan the people',
       desc: 'Who is working on what and how loaded they are, in the order the work happens — Allocations, Staffing, Tracking — with the data up top. A revenue leader sees it scoped to their team from the org chart.' },
     // ── 3 · Commit the number ──
@@ -71,7 +71,7 @@
     { href: 'Executive Reporting.html',      label: 'Executive Reporting', group: 'Report', exec: true,
       desc: 'Pipeline against budget, clients, leaders, rates and delivery, read live from the shared data files. Restricted access.' },
   ];
-  const ADMIN_GROUPS = ['Plan the people', 'Track the money', 'Admin'];
+  const ADMIN_GROUPS = ['Track the money', 'Admin'];
   const NAVY = '#25273A', YEL = '#FFDF00', TEAL = '#0E7C7B';
   const here = (location.pathname.split('/').pop() || '').toLowerCase();
 
@@ -248,6 +248,7 @@
       } catch (e) {}
     }
     if (window.ufcReady && window.ufcReady.then) window.ufcReady.then(applyRole); else applyRole();
+    if (window.ufcReady && window.ufcReady.then) window.ufcReady.then(applyGates); else applyGates();
 
     /* Maintenance banner — shown on every page while a superuser is doing a
        bulk scrub, so nobody wonders why their save was refused. Re-checked
@@ -276,6 +277,36 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) paintMaintenance(); });
     document.addEventListener('ufc:remote-updated', paintMaintenance);
   }
+
+  /* Page controls that only some people may use carry data-gate and start
+     hidden (style="display:none") so they never flash for the wrong person:
+       data-gate="seesall"  — the sees-all-projects list (leadership)
+       data-gate="admin"    — anyone with the admin tools, or a grant for the
+                              page the control links to (store.canUseTool)
+     Revealed here once identity is known. A page whose identity can change
+     without a reload (Projects Index "Viewing as") calls UFC_Nav.applyGates()
+     again after the switch, so a preview shows exactly what that person sees. */
+  function applyGates() {
+    try {
+      const S = window.UFC_Store; if (!S || !S.getCurrentUser) return;
+      const u = S.getCurrentUser();
+      let seesAll = false, admin = false;
+      try { seesAll = !!(S.seesAllProjects && S.seesAllProjects(u)); } catch (e) {}
+      try { admin = !!(S.isAdmin && S.isAdmin(u)); } catch (e) {}
+      document.querySelectorAll('[data-gate]').forEach(el => {
+        const g = el.getAttribute('data-gate');
+        let ok = false;
+        if (g === 'seesall') ok = seesAll;
+        else if (g === 'admin') {
+          ok = admin;
+          const href = el.getAttribute('href');
+          if (!ok && href && S.canUseTool) { try { ok = S.canUseTool(decodeURIComponent(href), u); } catch (e) {} }
+        }
+        el.style.display = ok ? '' : 'none';
+      });
+    } catch (e) {}
+  }
+  window.UFC_Nav = Object.assign(window.UFC_Nav || {}, { applyGates });
 
   if (document.body) build(); else document.addEventListener('DOMContentLoaded', build);
 })();

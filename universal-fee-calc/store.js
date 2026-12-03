@@ -858,7 +858,7 @@
   const ASSUMPTION_FIELDS = [
     ['hrsPerMo', 'Hours per month'], ['allocUnit', 'Allocation entry unit'], ['escalation', 'Escalation %'],
     ['industryAdj', 'Industry adjustment %'], ['discount', 'Client discount %'],
-    ['rateLock', 'Rate lock'], ['billingMode', 'Fee basis'],
+    ['rateLock', 'Rate lock'], ['feeBasis', 'Fee basis'], ['billingMode', 'Monthly billing shape'],
     ['catalogBaseYear', 'Rate grid year'], ['nteCeiling', 'NTE ceiling'],
   ];
   function shortVal(v) {
@@ -901,9 +901,13 @@
     }
     // Assumptions
     const aa = prev.assumptions || {}, bb = next.assumptions || {};
+    // A record saved before a field existed reads as its default, so opening
+    // and saving an old fixed-fee project does not log "Fee basis — → fixed".
+    const ASSUMPTION_DEFAULTS = { feeBasis: 'fixed' };
     ASSUMPTION_FIELDS.forEach(([k, label]) => {
-      if (String(aa[k] == null ? '' : aa[k]) !== String(bb[k] == null ? '' : bb[k])) {
-        out.push({ field: label, from: shortVal(aa[k]), to: shortVal(bb[k]) });
+      const av = aa[k] == null ? ASSUMPTION_DEFAULTS[k] : aa[k], bv = bb[k] == null ? ASSUMPTION_DEFAULTS[k] : bb[k];
+      if (String(av == null ? '' : av) !== String(bv == null ? '' : bv)) {
+        out.push({ field: label, from: shortVal(av), to: shortVal(bv) });
       }
     });
     // Broker fee share
@@ -1914,6 +1918,10 @@
   }
 
   function importDb(jsonStr, mode = 'merge') {
+    // Writes into the shared book for everyone (REPLACE overwrites it), so
+    // only the sees-all list may run it — the button being hidden is not the
+    // only guard.
+    if (!seesAllProjects(getCurrentUser())) throw new Error('Only leadership admins can import a project database.');
     const incoming = JSON.parse(jsonStr);
     if (!incoming || typeof incoming !== 'object' || !incoming.projects || typeof incoming.projects !== 'object') throw new Error('Invalid file — no projects key.');
     const db = readDb();

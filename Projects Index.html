@@ -25,9 +25,9 @@
     </div>
     <div class="actions">
       <input type="file" class="file-input" id="import-input" accept="application/json">
-      <button class="btn btn-ghost" id="import-btn">Import JSON</button>
-      <button class="btn btn-ghost" id="export-btn">Export DB</button>
-      <a class="btn btn-ghost" href="Ingestion Studio.html">Ingest proposal</a>
+      <button class="btn btn-ghost" id="import-btn" data-gate="seesall" style="display:none">Import JSON</button>
+      <button class="btn btn-ghost" id="export-btn" data-gate="seesall" style="display:none">Export DB</button>
+      <a class="btn btn-ghost" href="Ingestion Studio.html" data-gate="admin" style="display:none">Ingest proposal</a>
       <button class="btn btn-primary" id="new-btn">+ New project</button>
     </div>
   </header>
@@ -40,7 +40,7 @@
       <div class="sl-desc" style="color: rgba(255,255,255,0.7);">Overview, manual &amp; all modules.</div>
       <span class="sl-status live">Cover</span>
     </a>
-    <a href="Ingestion Studio.html" class="sys-link">
+    <a href="Ingestion Studio.html" class="sys-link" data-gate="admin" style="display:none">
       <div class="sl-ix">Import</div>
       <div class="sl-name">Ingestion Studio</div>
       <div class="sl-desc">Paste a fee matrix → validate rates → record.</div>

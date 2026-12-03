@@ -143,7 +143,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <strong>Owner</strong> &nbsp; Sarah Abdin<br>
 <strong>Storage</strong> &nbsp; Box (shared, live sync)<br>
 <strong>Sign-in</strong> &nbsp; Box / Savills SSO<br>
-<strong>Updated</strong> &nbsp; July 2026
+<strong>Updated</strong> &nbsp; December 2026
 </div>
 </header>
 
@@ -156,7 +156,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <div class="pillar">
 <div class="pn">Pillar 01</div>
 <h4>Price it once</h4>
-<p>Every fee matrix is built on the same grid, with cost-rate floors, change orders and version history. No two spreadsheets to reconcile.</p>
+<p>Every fee matrix is built on the same grid, with cost-rate floors and version history. No two spreadsheets to reconcile.</p>
 </div>
 <div class="pillar">
 <div class="pn">Pillar 02</div>
@@ -186,7 +186,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <div class="flow-node">
 <div class="fn-step">Record</div>
 <div class="fn-name">Projects Index</div>
-<div class="fn-desc">A structured record in Box — roles, rates, phases, months, status, versions, change orders.</div>
+<div class="fn-desc">A structured record in Box — roles, rates, phases, months, status, versions.</div>
 </div>
 <div class="flow-node">
 <div class="fn-step">Forecast</div>
@@ -228,7 +228,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <li>Role catalog off the <strong>PPM rate grid</strong> — High/Mid/Low tiers, grid or contracted rates, cost-floor flags</li>
 <li>Allocations as <strong>% FTE or hours</strong>, by phase or opened out month by month; groups shift forward/back in time</li>
 <li><strong>Fixed vs. NTE</strong>, escalation, rate lock, industry adjustment, client discount, <strong>broker fee share</strong> and <strong>pass-through</strong> lines</li>
-<li><strong>Fit to target</strong> solves the discount to a known number; <strong>change orders</strong> fork the contract and diff against it</li>
+<li><strong>Fit to target</strong> solves the discount to a known number; added scope after booking is priced as its own project</li>
 <li><strong>Version history</strong> on every save, with a restorable snapshot and role-level diff</li>
 </ul>
 <div class="mod-feeds"><strong>Feeds:</strong> the project record every other tool reads.</div>
@@ -247,8 +247,8 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <div class="mod-sub">What it does</div>
 <ul>
 <li>Portfolio <strong>KPIs</strong> — pipeline, booked, active, win rate, contract value</li>
-<li>Net fee per project from the <strong>same rate engine</strong> as the calculator, change orders folded into the revised contract</li>
-<li><strong>+ New project</strong>, duplicate, change order, restore deleted, and a full <strong>change log</strong> of who changed what</li>
+<li>Net fee per project from the <strong>same rate engine</strong> as the calculator</li>
+<li><strong>+ New project</strong>, duplicate, restore deleted, and a full <strong>change log</strong> of who changed what</li>
 <li>Export / import the whole database as JSON for backup</li>
 </ul>
 <div class="mod-feeds"><strong>Feeds:</strong> the source of truth for projections, benchmarking and analytics.</div>
@@ -271,7 +271,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <li>Projected total plus the <strong>probability-weighted</strong> forecast</li>
 <li><strong>Edit mode</strong> for ratings and monthly overrides where actuals differ from plan; optional broker and pass-through split lines; Excel export and print</li>
 </ul>
-<div class="mod-feeds"><strong>Feeds:</strong> the baseline for the Studio and the exec report — and the plan that <strong>Financial Tracking</strong> checks each closed month against.</div>
+<div class="mod-feeds"><strong>Feeds:</strong> Executive Reporting and the Monthly Confirmed Book — and the plan that <strong>Financial Tracking</strong> checks each closed month against.</div>
 </div>
 <div class="mod-cta"><span>Open projections</span><span class="arr">→</span></div>
 </a>
@@ -294,7 +294,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 </ul>
 <div class="mod-feeds"><strong>Feeds:</strong> the flash Finance sends, and the flags leaders see on their projects.</div>
 </div>
-<div class="mod-cta"><span>Open reconciliation</span><span class="arr">→</span></div>
+<div class="mod-cta"><span>Open Financial Tracking</span><span class="arr">→</span></div>
 </a>
 
 <a class="mod" href="Monthly Confirmed Book.html">
@@ -473,7 +473,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <h4>Two roles</h4>
 <ul>
 <li><strong>Revenue leader</strong> — sees the projects they lead, own, or have been granted access to. Full calculator on their own work; read-out everywhere else.</li>
-<li><strong>Admin</strong> — leadership and ops. Sees everything, plus Profitability, Staffing, Ingestion, imports and rate reconciliation.</li>
+<li><strong>Admin</strong> — leadership and ops. Sees everything, plus Financial Tracking, Profitability, Ingestion, imports and rate reconciliation. Staffing is open to everyone: a revenue leader sees it scoped to their own team.</li>
 </ul>
 <p style="margin-top:10px">To share a project: add the person's Savills email under <strong>Grant access to</strong> in the calculator, then ask Sarah Abdin to add them to the Box folder. Both steps are needed.</p>
 </div>
@@ -503,7 +503,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <li>Use <strong>Fit to target</strong> to solve the client discount so the fee lands exactly on your number.</li>
 <li>Review the <strong>monthly schedule</strong>, set the <strong>status</strong> and <strong>rating (1–7)</strong>, and save. Export to <strong>Excel</strong> or print to <strong>PDF</strong> for the client proposal.</li>
 </ol>
-<div class="man-tip"><strong>Scope changed after booking?</strong> Don't edit the contract — use <strong>Change order</strong>. It forks the current contract, freezes it as the baseline, and shows a role-level diff and monthly delta. Approved COs roll into the revised contract value automatically. Every save also writes a restorable <strong>version</strong>.</div>
+<div class="man-tip"><strong>Scope changed after booking?</strong> Don't edit the booked contract — it is frozen for reporting. Create a new project for the added scope (the calculator suggests the name, e.g. "… - CO 01"), set <strong>Amends</strong> to the original, and price just the added work. Every save also writes a restorable <strong>version</strong>.</div>
 </div>
 </details>
 
@@ -513,9 +513,9 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <ol>
 <li>Scan the <strong>KPIs</strong> at the top — pipeline, booked, active, win rate and contract value for everything you can see.</li>
 <li><strong>Search and filter</strong> by status, client, industry, leader or service line; sort by fee or last updated.</li>
-<li>Each row shows the <strong>net fee</strong> from the same engine as the calculator, with approved change orders folded into the revised contract.</li>
+<li>Each row shows the <strong>net fee</strong> from the same engine as the calculator.</li>
 <li><strong>Click a row</strong> to open that project in the calculator. Use <strong>+ New project</strong> to create one, or <strong>Ingest proposal</strong> (admin) to reconstruct a historical one.</li>
-<li><strong>Export DB</strong> takes a JSON backup of everything you can see; <strong>Import JSON</strong> restores or merges.</li>
+<li><strong>Export this view</strong> downloads the table as you see it to Excel. Leadership admins also get <strong>Export DB</strong> (a JSON backup of the whole book) and <strong>Import JSON</strong> (restore or merge).</li>
 </ol>
 <div class="man-tip"><strong>Deleted something by mistake?</strong> Deletions are tombstoned, not destroyed — restore from the index. The activity log records every create, save, status change and delete with who did it.</div>
 </div>
@@ -533,6 +533,19 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <li>In <strong>Edit</strong> mode, change a rating inline or override a monthly figure where actuals differ from plan — useful on NTE work. Export the matrix to Excel exactly as shown.</li>
 </ol>
 <div class="man-tip"><strong>Rule of thumb.</strong> If it's a real change to the fee, team or rates, do it in the calculator. Ratings and monthly actuals overrides belong here.</div>
+</div>
+</details>
+
+<details class="man">
+<summary><span class="man-ix">04</span><span class="man-title">Monthly Confirmed Book</span><span class="man-toggle"></span></summary>
+<div class="man-body">
+<ol>
+<li>When an admin opens a named book, the <strong>countdown pill</strong> on every page shows its name and deadline, and you are emailed.</li>
+<li>Check your projects are current in the calculator, then open <strong>Monthly Confirmed Book</strong> and click <strong>Confirm my book</strong>. It copies every project you lead into the book with your name and the time.</li>
+<li>One confirmation per book. Edits made afterwards wait for the next book.</li>
+<li>The <strong>Tracker</strong> tab shows who has confirmed. Admins create, lock and re-send notices from <strong>Books · Admin</strong>.</li>
+</ol>
+<div class="man-tip"><strong>Missed the deadline?</strong> When a book locks, your live projects are carried in flagged "not confirmed". You can still confirm late with a reason until the next book opens.</div>
 </div>
 </details>
 
@@ -589,10 +602,10 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 </details>
 
 <details class="man">
-<summary><span class="man-ix">09</span><span class="man-title">Profitability &amp; Staffing (admin)</span><span class="man-toggle"></span></summary>
+<summary><span class="man-ix">09</span><span class="man-title">Staffing (everyone) &amp; Profitability (admin)</span><span class="man-toggle"></span></summary>
 <div class="man-body">
 <ol>
-<li><strong>Staffing, Bandwidth &amp; Clockify</strong> shows allocation by named resource × project × month, with over- and under-loaded people flagged.</li>
+<li><strong>Staffing, Bandwidth &amp; Clockify</strong> shows allocation by named resource × project × month, with over- and under-loaded people flagged. Admins see every team; a revenue leader sees their own team and projects.</li>
 <li>Pull <strong>Clockify actuals</strong> for a date range. Map each Clockify project to a fee record and pin titles where the directory is ambiguous — mappings save for the whole team.</li>
 <li>Open <strong>Profitability</strong> for the revenue projection with burn (hours × cost rate) laid against it — margin per project, per month.</li>
 <li>Compare planned to actual hours by role and phase to see where a job is running hot before it closes.</li>
@@ -625,6 +638,19 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <li><strong>Commit.</strong> Each project gets a reversible pre-reconciliation snapshot, stores its reconciling vector, is tagged to the new grid and re-stamped — billing unchanged.</li>
 </ol>
 <div class="man-tip"><strong>Order of operations.</strong> Dry-run and commit here first, then deploy the new grid to Box. Run the regression tests after.</div>
+</div>
+</details>
+
+<details class="man">
+<summary><span class="man-ix">12</span><span class="man-title">Financial Tracking (admin)</span><span class="man-toggle"></span></summary>
+<div class="man-body">
+<ol>
+<li><strong>Annual</strong>: every project across twelve months. Tap a number to assign its earned, accrued and billed months.</li>
+<li><strong>Monthly</strong>: give every fee, pass-through and fee-share line a status — billed as planned, billed a different amount, accrued, slipped or written off.</li>
+<li>Download the <strong>monthly flash</strong> to Excel, then <strong>lock</strong> the month.</li>
+<li>After a lock, any project edit that moves a locked figure is flagged red here and on the project until an admin reopens the month.</li>
+</ol>
+<div class="man-tip"><strong>Leaders own earned, Finance owns billing.</strong> A different amount or a slip flags the project for its leader to fix; nothing here rewrites their figures.</div>
 </div>
 </details>
 </section>
