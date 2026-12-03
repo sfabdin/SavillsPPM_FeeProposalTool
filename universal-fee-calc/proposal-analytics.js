@@ -17,8 +17,8 @@
   const CATALOG = window.RATES_CATALOG;
   const $ = (s, r = document) => (r || document).querySelector(s);
   const esc = window.UFC_UI.esc;
-  const fmt = (n) => (n < 0 ? '-' : '') + '$' + Math.abs(Math.round(n)).toLocaleString();
-  const fmtK = (n) => { const a = Math.abs(n); if (a >= 1e6) return (n < 0 ? '-' : '') + '$' + (a / 1e6).toFixed(2) + 'M'; if (a >= 1e3) return (n < 0 ? '-' : '') + '$' + Math.round(a / 1e3) + 'K'; return fmt(n); };
+  const fmt = (n) => window.UFC_UI.money(n || 0);
+  const fmtK = (n) => { const a = Math.abs(n); const par = (s) => n < 0 ? '(' + s + ')' : s; if (a >= 1e6) return par('$' + (a / 1e6).toFixed(2) + 'M'); if (a >= 1e3) return par('$' + Math.round(a / 1e3) + 'K'); return fmt(n); };
   const pct = (n) => (n == null ? '—' : (Math.round(n * 10) / 10).toFixed(1) + '%');
 
   let discSlice = 'client';

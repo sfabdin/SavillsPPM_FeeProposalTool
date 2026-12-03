@@ -2240,7 +2240,9 @@
     });
     test('Vocabulary', 'money formats one way', () => {
       const U = window.UFC_UI;
-      return (U.fmtMoney(1234.6) === '$1,235' && U.fmtMoney(-50) === '-$50' && U.fmtMoney(null) === '—' && U.fmtMoneyFull(1234.5) === '$1,234.50') || [U.fmtMoney(1234.6), U.fmtMoney(-50), U.fmtMoney(null), U.fmtMoneyFull(1234.5)].join(' | ');
+      const got = [U.money(1234.6), U.money(-50), U.money(null), U.money(1234.5, { cents: true }), U.money(-1234.5, { cents: true }), U.money(-0.2), U.money(null, { blank: '' }), U.money(0.004, { cents: true, zero: '·' }), S.fmtMoney(-50), S.fmtMoney(1234.6)];
+      const want = ['$1,235', '($50)', '—', '$1,234.50', '($1,234.50)', '$0', '', '·', '($50)', '$1,235'];
+      return got.join(' | ') === want.join(' | ') || got.join(' | ');
     });
     test('Vocabulary', 'status sets and hours constants are named once', () => {
       if (!S.BOOKED_STATUSES.has('won') || S.BOOKED_STATUSES.has('lost')) return 'BOOKED_STATUSES wrong';

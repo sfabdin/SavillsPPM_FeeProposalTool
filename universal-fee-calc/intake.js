@@ -33,7 +33,7 @@
     const last = new Date(Number(y), Number(m), 0).getDate();
     return `${String(m).padStart(2, '0')}/${last}/${y}`;
   }
-  function money(n) { return (n == null || isNaN(n)) ? '' : '$' + Math.round(n).toLocaleString(); }
+  function money(n) { return window.UFC_UI.money(n, { blank: '' }); }
   const esc = window.UFC_UI.esc;
 
   function intakeSignature(state, netFee) {

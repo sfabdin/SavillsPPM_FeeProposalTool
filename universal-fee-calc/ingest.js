@@ -17,7 +17,7 @@
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const uid = () => 'r' + Math.random().toString(36).slice(2, 9);
   const esc = window.UFC_UI.esc;
-  const money = (n) => (n == null || isNaN(n)) ? '—' : '$' + Math.round(n).toLocaleString();
+  const money = (n) => window.UFC_UI.money(n);
   const MONTHS = window.UFC_UI.MONTHS;
   const MONTHS_FULL = ['january','february','march','april','may','june','july','august','september','october','november','december'];
 

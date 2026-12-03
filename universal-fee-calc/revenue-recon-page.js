@@ -27,7 +27,7 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const money = (n) => (n < 0 ? '−' : '') + '$' + Math.round(Math.abs(n || 0)).toLocaleString();
+  const money = (n) => window.UFC_UI.money(n || 0);
   const toast = (m, k) => { if (window.UFC_UI && window.UFC_UI.toast) window.UFC_UI.toast(m, k); else console.log(m); };
   const ym = (y, m) => y + '-' + String(m).padStart(2, '0');
   const ymLabel = (s) => { const [y, m] = String(s).split('-').map(Number); return MONTHS[m - 1] + ' ' + y; };

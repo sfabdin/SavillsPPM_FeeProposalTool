@@ -19,7 +19,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = window.UFC_UI.esc;
-  const money = (n) => (n == null || isNaN(n)) ? '—' : '$' + Math.round(n).toLocaleString();
+  const money = (n) => window.UFC_UI.money(n);
   const rate = (n) => (n == null || isNaN(n) || n === 0) ? '—' : '$' + Math.round(n);
   const pct = (n, d) => (n == null || isNaN(n)) ? '—' : (Math.round(n * Math.pow(10, d == null ? 0 : d)) / Math.pow(10, d == null ? 0 : d)) + '%';
   const fte = (n) => (n == null || isNaN(n)) ? '—' : (Math.round(n * 10) / 10).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });

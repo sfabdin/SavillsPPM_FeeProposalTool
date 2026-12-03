@@ -34,7 +34,7 @@
   const NOW_KEY = ym(now.getFullYear(), now.getMonth() + 1);
   const ymLabel = (s) => { if (!s) return ''; const [y, m] = String(s).split('-').map(Number); return MONTHS[m - 1] + ' ' + y; };
   const ymLong = (s) => { const [y, m] = String(s).split('-').map(Number); return MONTHS_LONG[m - 1] + ' ' + y; };
-  const money = (n, blank) => (n == null || (blank && Math.abs(n) < 0.005)) ? (blank ? '·' : '—') : ((n < 0 ? '−' : '') + '$' + Math.round(Math.abs(n)).toLocaleString());
+  const money = (n, blank) => (n == null || (blank && Math.abs(n) < 0.005)) ? (blank ? '·' : '—') : window.UFC_UI.money(n);
   const delta = (n) => n == null ? '<span class="sub">—</span>' : Math.abs(n) < 0.5 ? '<span class="d0">0</span>' : '<span class="' + (n < 0 ? 'dneg' : 'dpos') + '">' + (n < 0 ? '−' : '+') + '$' + Math.round(Math.abs(n)).toLocaleString() + '</span>';
   const fmtStamp = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : (d.getMonth() + 1) + '/' + d.getDate() + ' ' + d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
   const admin = () => STORE.isAdmin(STORE.getCurrentUser());

@@ -4274,7 +4274,7 @@
     const when = dl && !isNaN(dl) ? new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(dl) : '';
     const short = dl && !isNaN(dl) ? new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(dl) : '';
     const n = items.length; const F = MAIL_FONT;
-    const money = (v) => (v < 0 ? '−' : '') + '$' + Math.round(Math.abs(v)).toLocaleString();
+    const money = (v) => fmtMoney(v || 0);
     const rows = items.map(i => '<tr><td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;font-family:' + F + ';font-size:13px"><b>' + escHtml((i.pj.client ? i.pj.client + ' — ' : '') + (i.pj.name || 'Untitled')) + '</b>' + (i.projectId ? '<br><span style="color:#79828C;font-size:11.5px">' + escHtml(i.projectId) + '</span>' : '') + '</td>' +
       '<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;font-family:' + F + ';font-size:13px;white-space:nowrap">' + escHtml(/^\d{4}-\d{2}$/.test(i.ym) ? finMonthName(i.ym) : i.ym) + '</td>' +
       '<td style="padding:7px 10px;border-bottom:1px solid #EFEDE7;font-family:' + F + ';font-size:13px;text-align:right;white-space:nowrap">' + money(i.amount) + '</td>' +
