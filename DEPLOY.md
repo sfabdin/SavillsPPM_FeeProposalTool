@@ -22,7 +22,7 @@ the original build so existing links and bookmarks keep working.
 | `BOX_CCG_CLIENT_ID`, `BOX_CCG_CLIENT_SECRET`, `BOX_ENTERPRISE_ID` | For the nightly jobs | `api/_boxserver.js` | Server-to-server Box sign-in for the daily Clockify and org-chart drops. |
 | `CRON_SECRET` | For the nightly jobs | `api/clockify-daily.js`, `api/org-daily.js` | Lets only Vercel's scheduler call them. |
 | `BAMBOO_SUBDOMAIN`, `BAMBOO_API_KEY` | For the org chart | `api/org.js`, `api/org-daily.js` | BambooHR, read-only. |
-| `CLAUDE_MODEL` | Optional | `api/extract.js` | Pins the extraction model. |
+| `CLAUDE_MODEL` | Optional | `api/extract.js` | Pins the extraction model. Unset, the function uses `claude-opus-5-5` and falls back to `claude-sonnet-5-5`. When Anthropic retires a model, check the list in `api/extract.js`: in November 2026 every id on it had been retired and extraction failed for everyone. |
 | `ANTHROPIC_API_KEY` | For Ingestion Studio | `api/extract.js` | Only needed for PDF proposal extraction. |
 | `CLOCKIFY_API_KEY` | For actuals | `api/clockify.js` | Server-side only. |
 | `CLOCKIFY_WORKSPACE_ID` | For actuals | `api/clockify.js` | The workspace the Reports API aggregates over. |

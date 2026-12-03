@@ -34,3 +34,5 @@ jobs:
         run: node scripts/check-box.mjs
       - name: Daily Clockify drop
         run: node scripts/check-daily.mjs
+      - name: Proposal extraction (what the endpoint may send back)
+        run: node scripts/check-extract.mjs
