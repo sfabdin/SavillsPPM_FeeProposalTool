@@ -95,13 +95,10 @@
      enumerations clamp it to the window they are looking at. */
   const OPEN_END = '9999-12';
   const allocEnd = (a) => (a && a.end) || OPEN_END;
-  const isOpenEnded = (a) => !!(a && a.start && !a.end);
   const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
   function ymAdd(ym, n) { let [y, m] = ym.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return y + '-' + String(m).padStart(2, '0'); }
-  function ymCmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
   function monthsBetween(a, b) { const out = []; let c = a; let g = 0; while (c <= b && g++ < 240) { out.push(c); c = ymAdd(c, 1); } return out; }
   function currentYM() { return ymOf(new Date()); }
-  function isPastYM(ym) { return ym < currentYM(); }
 
   // ---------- store ----------
   function defaultDb() { return { schemaVersion: SCHEMA, people: {}, allocations: [], actuals: {}, mappings: { users: {}, clockify: {} }, deleted: {}, meta: { monthHours: DEFAULT_MONTH_HOURS, feeKeyed: 'fresh' } }; }
@@ -181,7 +178,6 @@
     if (Object.keys(db.actuals || {}).some(k => nkey(k.split('|')[1]) === nkey(r))) { const res = resolveClockify(r); return res ? res.key : 'ck:' + r; }
     return null;
   }
-  const feeIdOfKey = (key) => { const p = keyParts(key); return p.kind === 'fee' ? p.id : null; };
 
   /* Parsed-db cache — the engine calls readDb() thousands of times per render
      (per person × project × month); without this every call re-JSON.parses the
@@ -386,21 +382,6 @@
     return out;
   }
 
-  /** Wipe the matrix (there is no shipped seed any more, so this empties it). Keeps
-      actuals and roster capacity edits? — no: full matrix reset. Actuals kept. */
-  function reseedMatrix() {
-    const db = readDb();
-    const keepActuals = db.actuals || {};
-    const keepCaps = {}; Object.values(db.people).forEach(p => { keepCaps[p.id] = { capacityPct: p.capacityPct, title: p.title, homeTeam: p.homeTeam, nonBillable: p.nonBillable, serviceLine: p.serviceLine }; });
-    const fresh = seedFromMatrix(defaultDb());
-    fresh.actuals = keepActuals;
-    Object.values(fresh.people).forEach(p => { if (keepCaps[p.id]) Object.assign(p, keepCaps[p.id]); });
-    const was = (db.allocations || []).length;
-    writeDb(fresh);
-    logStaff('staff-reseed', { replacedAllocations: was, allocations: (fresh.allocations || []).length });
-    return fresh;
-  }
-
   function resetAll() {
     const before = readDb();
     const was = { people: Object.keys(before.people || {}).length, allocations: (before.allocations || []).length };
@@ -456,13 +437,6 @@
     writeDb(db);
     logStaff('staff-person-merge', { from: (from && from.name) || fromId, into: to.name, rows, hours: Math.round(hours) });
     return { rows, hours };
-  }
-  /** Mark a person as pure overhead (non-billable): their internal time is
-      EXPECTED, so burn insights stop flagging it, and staffing-availability
-      lists stop offering them as project capacity. Stamped with updatedAt so
-      the newest-wins people merge carries the flag across browsers. */
-  function setPersonNonBillable(personId, flag) {
-    return savePerson({ id: personId, nonBillable: !!flag, updatedAt: new Date().toISOString() });
   }
   /** Employment type in one control — the Mapping dropdown writes this.
       'full'     → billable, capacity 100% (the default everyone starts at)
@@ -572,7 +546,6 @@
     if (feeIds) { const set = new Set(feeIds.map(String)); try { [...set].forEach(id => { const par = feeParentId(id); if (par) set.add(par); coChildren(par || id).forEach(c => set.add(c)); }); } catch (e) {} feeIds = [...set]; }
     _viewProjects = feeIds ? new Set(feeIds.map(String)) : null; _feeIndex = null; _feeRecords = null; _sfIndex = null; _ckCache = null; _actIdx = null; _labelCache = null; _tlCache = null; }
   function viewProjects() { return _viewProjects ? [..._viewProjects] : null; }
-  function projectInView(feeId) { return !_viewProjects || _viewProjects.has(String(feeId)); }
   /** Is this person (record or id) in the group being viewed? Hours under an
       id with no roster record (unmatched Clockify names) belong to no group. */
   function inView(p) {
@@ -605,7 +578,6 @@
     return db.org;
   }
   function orgPerson(email) { return orgDb().people[String(email || '').trim().toLowerCase()] || null; }
-  function orgPeople() { return Object.values(orgDb().people).sort((a, b) => a.name.localeCompare(b.name)); }
   /** Everyone under a person, however many levels down (depth 1 = direct). Cycles are cut. */
   function orgTeam(email) {
     const root = String(email || '').trim().toLowerCase(); if (!root) return [];
@@ -1029,13 +1001,6 @@
     al.forEach(a => { if (a.start && (!lo || a.start < lo)) lo = a.start; if (a.end && (!hi || a.end > hi)) hi = a.end; });
     return { lo: lo || currentYM(), hi: hi || ymAdd(currentYM(), 11) };
   }
-  /** A default 12-month display window starting this calendar year's Jan (or
-      the allocation start, whichever is later) — the planning horizon. */
-  function defaultWindow() {
-    const now = new Date();
-    const lo = now.getUTCFullYear() + '-01';
-    return { lo, hi: ymAdd(lo, 11) };
-  }
 
   // ---------- ENGINE: bandwidth / utilization ----------
   function allocActiveIn(a, ym) { return !!(a && a.start && a.start <= ym && ym <= allocEnd(a)); }
@@ -1148,11 +1113,6 @@
       if (!includePursuit && (a.status === 'Pursuit' || a.type === 'Opportunity')) return s;
       return s + (allocActiveIn(a, ym) ? (a.pct || 0) : 0);
     }, 0);
-  }
-
-  /** A person's allocations active in a month, with project/pct. */
-  function personAllocationsIn(personId, ym) {
-    return readDb().allocations.filter(a => a.personId === personId && allocActiveIn(a, ym));
   }
 
   /** Bandwidth grid: rows = people, each with per-month load %. `opts.months`
@@ -1339,15 +1299,6 @@
   function sfHit(raw) {
     const rawL = String(raw || '').toLowerCase();
     return sfIndex().find(e => new RegExp('(^|[^a-z0-9])' + e.sf.replace(/[^a-z0-9]/g, '') + '([^a-z0-9]|$)').test(rawL)) || null;
-  }
-  /** Numeric/code tokens (383, 270p, fbg) distinguish sibling projects of the
-      same client — "JPMC - 383M" vs "JPMC - 270P". If BOTH names carry such
-      tokens and NONE overlap (even by prefix), they are different projects. */
-  function codeTokens(s) { return nameTokens(s).filter(t => /\d/.test(t)); }
-  function codesConflict(a, b) {
-    const ca = codeTokens(a), cb = codeTokens(b);
-    if (!ca.length || !cb.length) return false;
-    return !ca.some(t => cb.some(u => t === u || t.startsWith(u) || u.startsWith(t)));
   }
 
   /** Fee-tool projects for pickers: [{id, name, client, label}] — label is
@@ -1669,15 +1620,6 @@
 
   function hasActuals() { return Object.keys(readDb().actuals).length > 0; }
 
-  /** Planned hours per month from the MATCHED fee-tool project's staffing
-      (roles × FTE × hrsPerMo) — the "once proposals are built out" baseline the
-      matrix converges to. Returns null when the project isn't in the fee tool
-      or carries no staffing. { byMonth:{ym:hrs}, total, feeProjects } */
-  function feePlanHours(ref, months) {
-    const cp = contractPlan(ref, months);
-    return cp ? { byMonth: cp.byMonth, total: cp.total, feeProjects: cp.feeProjects } : null;
-  }
-
   /** CONTRACT plan — the fee-tool staffing for a window, with a per-TITLE
       breakdown (contract knows titles + allocations, not names). Rate-free.
       A matrix project can be pinned to SEVERAL fee projects; their figures
@@ -1743,13 +1685,6 @@
   }
   /** Fee name, then the matrix name when it differs — for Excel cells and plain text. */
   function projectLabelText(matrixName, client) { const L = projectLabel(matrixName, client); return L.alias ? L.name + ' ⇐ ' + L.alias : L.name; }
-  /** Compatibility: the one label a fee project is planned or logged under,
-      or nothing when it has neither rows nor hours. */
-  function matrixProjectsForFee(feeProjectId) {
-    const key = 'fee:' + feeProjectId;
-    const has = readDb().allocations.some(a => allocKey(a) === key) || !!actualsIndex().byKey[key];
-    return has ? [describeKey(key).label] : [];
-  }
   /** Allocated vs logged for ONE fee project, per person, over a window — the
       leader's view of their own project. Rows come from every matrix project
       linked to it; a person on two linked matrix names is one row.
@@ -3605,32 +3540,31 @@
   }
 
   // ---------- export ----------
-  function exportJson() { return JSON.stringify(readDb(), null, 2); }
 
   window.UFC_Staff = {
     MON, DEFAULT_MONTH_HOURS,
     // month utils
-    ymLabel, ymAdd, monthsBetween, currentYM, isPastYM, ymCmp,
+    ymLabel, ymAdd, monthsBetween, currentYM,
     // store
     feeParentId, coChildren, rollKey, coStem, savillsRevenue, revenueUniverse,
-    readDb, reseedMatrix, resetAll, exportJson, attachRemote, hydrateFromRemote, adoptRemote, hasUnpushedEdits, markPushed, currentRev, pushNow,
+    readDb, resetAll, attachRemote, hydrateFromRemote, adoptRemote, hasUnpushedEdits, markPushed, currentRev, pushNow,
     mergeStaffDb, mergeFromRemote,
     parseMatrixFile, importMatrix, applyRoundTrip,
     // roster
     listPeople, getPerson, savePerson, monthHours, setMonthHours, capacityHours,
     // practice group
     DEFAULT_GROUP, groupList, personGroup, setPersonGroup, setViewGroup, viewGroup, inView,
-    setWriteGuard, setViewTeam, viewTeam, setViewProjects, viewProjects, projectInView, orgDb, orgAt, setOrg, orgPerson, orgPeople, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
+    setWriteGuard, setViewTeam, viewTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
     // allocations
     listAllocations, saveAllocation, deleteAllocation, personIdForName,
-    distinctProjects, distinctClients, allocationWindow, defaultWindow,
+    distinctProjects, distinctClients, allocationWindow,
     // engine
-    personLoad, personAllocationsIn, allocActiveIn, bandwidthGrid, projectRollup, matchFeeProject, matchFeeProjects, listFeeProjects,
-    expectedHours, actualHours, varianceMatrix, hasActuals, actualsMeta, feePlanHours, contractPlan, feeProjectPlan, matrixProjectsForFee, feeProjectActuals,
+    personLoad, allocActiveIn, bandwidthGrid, projectRollup, matchFeeProject, matchFeeProjects, listFeeProjects,
+    expectedHours, actualHours, varianceMatrix, hasActuals, actualsMeta, contractPlan, feeProjectPlan, feeProjectActuals,
     // the fee-keyed model
     INTERNAL_LINES, INTERNAL_ORDER, allocKey, keyParts, describeKey, keyForRef, labelIndex, planProjects, projectRefToTarget, resolveClockify, actualsIndex, clockifyNamesFor, unmappedClockify, clockifyProjectRows, legacyProjects, retargetLegacy, placeName, splitShares, sfHit, resolveLegacyName, pickFeeId, migrateToFeeKeys, ensureModel,
     mappingFlags, flagMapping, clearMappingFlag, unclaimedClockifyProjects, claimClockifyForFee, applyMappingSeeds, MAPPING_SEEDS, mergePeople, surnameSimilarity, applyCleanupSeed, applyCleanupSeeds, CLEANUP_SEEDS,
-    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonNonBillable, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
+    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
     allocationsForFeeProject, shiftAllocationsForFeeProject, pendingContractShifts,
     // clockify
     analyzeClockify, commitClockify, clearActuals,
@@ -3640,7 +3574,7 @@
     setLateness, getLateness, setUserExclusion, userExcluded, applyClockifyTitles, personEmail, setPersonEmail,
     parseCsvRows: parseCsv,
     // helpers
-    namesMatch, cleanName, isNewHireName, allocEnd, isOpenEnded, clampPct,
+    namesMatch, cleanName, isNewHireName, allocEnd, clampPct,
     clockifyStatusEmail, clockifyNudgeEmail, CLOCKIFY_URL,
   };
 })();

@@ -51,7 +51,6 @@
   const uid = (p) => p + Math.random().toString(36).slice(2, 9);
   /** Store month keys are unpadded ("2026-3"); Excel wants sortable text. */
   const toXlMonth = (k) => { const [y, m] = String(k).split('-'); return y + '-' + String(+m).padStart(2, '0'); };
-  const toDbMonth = (k) => { const [y, m] = String(k).split('-'); return +y + '-' + (+m); };
   const ymText = (y, m) => (y && m) ? (y + '-' + String(m).padStart(2, '0')) : '';
   function parseYm(v) {
     const s = S(v);

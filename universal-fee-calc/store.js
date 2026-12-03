@@ -1007,70 +1007,6 @@
 
   const MONTHS12 = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-  // ---- Baselines ----
-  function listBaselines() {
-    return Object.values(readStudio().baselines).sort((a, b) => (a.order || 0) - (b.order || 0) || (a.submittedAt || '').localeCompare(b.submittedAt || ''));
-  }
-  function getBaseline(id) { return readStudio().baselines[id] || null; }
-  function saveBaseline(b) {
-    const s = readStudio();
-    if (!b.id) b.id = 'bl_' + Math.random().toString(36).slice(2, 10);
-    if (b.order == null) b.order = Object.keys(s.baselines).length;
-    s.baselines[b.id] = b;
-    writeStudio(s);
-    logSystem('baseline-save', { id: b.id, label: b.label || b.name || '' });
-    return b;
-  }
-  function deleteBaseline(id) { const s = readStudio(); delete s.baselines[id]; writeStudio(s); logSystem('baseline-delete', { id }); }
-
-  /** Build a frozen baseline from a {client: annualAmount} map (the Budget sheet).
-      Flatlines each client's annual ÷ 12 across the given year. */
-  function baselineFromBudget(name, kind, year, clientAnnual, submittedAt) {
-    const byClient = {}; const byMonth = {}; let total = 0;
-    for (let m = 1; m <= 12; m++) byMonth[year + '-' + m] = 0;
-    Object.keys(clientAnnual).forEach(client => {
-      const annual = +clientAnnual[client] || 0;
-      if (!annual) return;
-      const per = annual / 12;
-      const grid = {};
-      for (let m = 1; m <= 12; m++) { const k = year + '-' + m; grid[k] = per; byMonth[k] += per; }
-      byClient[client] = { annual, byMonth: grid };
-      total += annual;
-    });
-    return {
-      id: '', name, kind: kind || 'budget', year,
-      submittedAt: submittedAt || (year + '-01-01'),
-      monthlyMode: 'flatline',
-      total, byMonth, byClient,
-    };
-  }
-
-  /** A baseline's monthly grid for a slice (currently client or 'all'). */
-  function baselineGridForSlice(baseline, slice) {
-    if (!baseline) return {};
-    if (!slice || slice.dim === 'all' || !slice.value) return baseline.byMonth || {};
-    if (slice.dim === 'client') return (baseline.byClient[slice.value] || {}).byMonth || {};
-    return baseline.byMonth || {};
-  }
-
-  // ---- Scenarios (named what-if overlays) ----
-  function listScenarios() {
-    return Object.values(readStudio().scenarios).sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  }
-  function getScenario(id) { return readStudio().scenarios[id] || null; }
-  function saveScenario(sc) {
-    const s = readStudio();
-    if (!sc.id) sc.id = 'sc_' + Math.random().toString(36).slice(2, 10);
-    sc.updatedAt = new Date().toISOString();
-    if (!sc.createdAt) sc.createdAt = sc.updatedAt;
-    if (!sc.adjustments) sc.adjustments = [];
-    s.scenarios[sc.id] = sc;
-    writeStudio(s);
-    logSystem('scenario-save', { id: sc.id, label: sc.label || sc.name || '' });
-    return sc;
-  }
-  function deleteScenario(id) { const s = readStudio(); delete s.scenarios[id]; writeStudio(s); logSystem('scenario-delete', { id }); }
-
   function listProjects() {
     const db = readDb();
     return Object.values(db.projects)
@@ -1585,13 +1521,6 @@
     const db = readDb();
     return (db.snapshots && db.snapshots[periodKey(year, month)]) || {};
   }
-  function deleteSnapshot(year, month, label) {
-    const db = readDb();
-    if (db.snapshots && db.snapshots[periodKey(year, month)]) {
-      delete db.snapshots[periodKey(year, month)][label];
-      writeDb(db);
-    }
-  }
 
   /* ============================================================
      REVENUE RECONCILIATION — Finance's billing layer (revenue.json)
@@ -1961,36 +1890,6 @@
   }
 
   // ===== Convenience computed fields =====
-  function projectGrossFee(p) {
-    // Replicates calc engine without depending on app.js
-    if (!p || !p.roles || !p.phases) return 0;
-    const hrs = p.assumptions?.hrsPerMo || PRICING_HOURS_PER_MONTH;
-    const esc = (p.assumptions?.escalation || 0) / 100;
-    const baseYear = p.assumptions?.catalogBaseYear || 2025;
-    const startYear = p.timeline?.startYear || baseYear;
-
-    // months by phase
-    const monthsByPhase = computeMonthsByPhase(p);
-
-    return p.roles.reduce((sum, r) => {
-      return sum + p.phases.reduce((phSum, ph) => {
-        const slice = monthsByPhase[ph.id] || [];
-        const fte = ((() => {
-          // month-canonical: average the phase's months (fteMonthly ?? phase)
-          if (!slice.length) return 0;
-          const sum = slice.reduce((a, m) => a + ((r.fteMonthly && r.fteMonthly[m.year + '-' + m.month] != null) ? r.fteMonthly[m.year + '-' + m.month] : (r.fte?.[ph.id] || 0)), 0);
-          return sum / slice.length;
-        })()) / 100;
-        if (!fte) return phSum;
-        const tierRate = r.__rate ?? 0;  // expected to be set externally
-        return phSum + slice.reduce((s, m) => {
-          // Published (unlocked) rate. Rate Lock is shown as a credit, never baked into gross.
-          const rate = tierRate * Math.pow(1 + esc, m.year - baseYear);
-          return s + fte * rate * hrs;
-        }, 0);
-      }, 0);
-    }, 0);
-  }
 
   function computeMonthsByPhase(p) {
     const months = enumerateMonths(p.timeline);
@@ -2637,32 +2536,6 @@
     return { ok: true, co: clone };
   }
 
-  /** Approve a CO: freeze its financials snapshot and mark it booked-active so it
-      rolls into the revised contract. */
-  function approveChangeOrder(id) {
-    const db = readDb();
-    const co = db.projects[id];
-    if (!co || !isChangeOrder(co)) return { error: 'Not a change order.' };
-    const wasStatus = (co.project && co.project.status) || '';
-    const catalog = (typeof window !== 'undefined') && window.RATES_CATALOG;
-    const fin = catalog && computeFinancials(co, catalog);
-    if (!fin) return { error: 'Nothing priced to approve.' };
-    fin.inputsHash = financialsInputsHash(co);
-    fin.stale = false;
-    co.financials = fin;
-    co.project.status = 'active';
-    co.updatedAt = new Date().toISOString();
-    writeDb(db);
-    /* An approval changes the revised contract value. It was the largest thing
-       in the system that happened with no trace of who did it. */
-    logActivity('co-approve', co.id, {
-      name: (co.project && co.project.name) || '', client: (co.project && co.project.client) || '',
-      from: wasStatus, to: 'active',
-      fee: (() => { try { const d = changeOrderDelta(co); return d && { from: 0, to: d.net, delta: d.net }; } catch (e) { return undefined; } })(),
-    });
-    return { ok: true, co };
-  }
-
   /** Change orders are retired: extra scope is a separate project. This turns
       a linked change-order record into one — the record keeps everything
       (staffing, timeline, frozen figures, history) and only loses the link,
@@ -2797,11 +2670,6 @@
     }
     let series = rows.map(r => ({ year: r.year, month: r.month, amount: r.gross * (1 - discPct) - r.lockC }));
     return applyOverrides(series, p, slFilter, opts && opts.raw);
-  }
-
-  /** Imported broker (fee-share) series for a project, by month. */
-  function importedBrokerSeries(p) {
-    return (p.source && p.source.brokerByMonth) || null;
   }
 
   /* ============================================================
@@ -3779,16 +3647,6 @@
     // FAIL-CLOSED: an unidentified session is a member that owns nothing → sees nothing.
     return { username: '', name: '', role: 'member' };
   }
-  /* Back-compat shim: the Projects Index switcher routes through here. For the
-     SUPERUSER it sets/clears impersonation; for anyone else it is a no-op. */
-  function setCurrentUser(user) {
-    if (!user || (!user.username && !user.name)) { clearImpersonation(); return getCurrentUser(); }
-    if (!canImpersonate()) return getCurrentUser();
-    if (user.role === 'admin' && !user.username) { clearImpersonation(); return getCurrentUser(); }
-    const login = user.username || (resolveLeader(user.name)?.username) || user.name;
-    setImpersonation(login);
-    return getCurrentUser();
-  }
   function isAdmin(user) { return (user || getCurrentUser()).role === 'admin'; }
   /** Every leadership admin's login — access, impersonation, the fallback
       recipient when a notice has nobody else. Not the book's audience. */
@@ -4687,7 +4545,7 @@
     reconcileImport,
     projectSlips, recordSlip, removeSlip, reconcileSlip, allOpenSlips,
     recordAdjustment, shiftSchedule, clearStaffingShift, billingSeries, revenueSeries, isDeadPursuit,
-    approveChangeOrder, detachChangeOrder, changeOrderDelta, changeOrderRoleDiff, revisedContract, clientRollup,
+    detachChangeOrder, changeOrderDelta, changeOrderRoleDiff, revisedContract, clientRollup,
     enumerateMonths, computeMonthsByPhase,
     getCurrentUser, isAdmin, adminEmails, bookWatcherEmails, marketingEmails, noticeHtml, emailFonts, completenessOf, isFinished, isSmallWorks, COMPLETENESS_FIELDS, buildCompletenessDigest, publishCompletenessDigest, seesAllProjects, userOwnsProject, visibleProjects, canUseTool, TOOL_GRANTS,
     INTAKE_TO, INTAKE_FIELDS, priorBookedForClient, intakeStatus, setReadyToBill, readyToBillOf, buildInvoiceRequest, markReadyToBillSubmitted,

@@ -727,10 +727,6 @@
     return { rows: rows.length };
   }
 
-  function projectOptionsHtml(selectedId) {
-    return state.projectIndex.map(p => `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.label)}</option>`).join('');
-  }
-
   function monthDiffTable(g, matchedProjectId) {
     const p = matchedProjectId ? STORE.getProject(matchedProjectId) : null;
     const current = p ? currentSeriesByYear(p, state.years) : null;

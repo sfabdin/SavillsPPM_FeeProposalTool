@@ -3669,10 +3669,6 @@
     }
   }
 
-  function markDirtyFromRender() {
-    // Some renderers mutate state (rebalancePhases, reconcileRoleFte). Don't autosave on init.
-  }
-
   function saveToStore(opts = {}) {
     try {
       const record = JSON.parse(JSON.stringify(state));
