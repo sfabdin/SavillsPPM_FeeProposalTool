@@ -328,6 +328,7 @@
   }
   function getReportYearsSetting() { return readVocab().reportYears || null; }
   function setReportYears(from, to) {
+    assertWritable();
     if (!seesAllProjects(getCurrentUser())) throw new Error('Only a leadership admin can change the reporting years.');
     const f = Number(from), t = Number(to);
     if (!f || !t || f < 2000 || t < f) throw new Error('Pick a first year and a last year, in order.');
@@ -535,6 +536,15 @@
     logSystem('maintenance', { to: on ? 'on' : 'off', note: note || '' });
     return db.maintenance;
   }
+  /* EVERY writer a person can trigger calls this first, not only save and
+     delete: versions, snapshots, change orders, schedule shifts, slips,
+     adjustments, rate reconciliation, report years and every ledger edit
+     (Financial Tracking, the revenue book). Until December 2026 only save and
+     delete did, so "saving is paused" was true for two actions out of twenty.
+     The writers that run on their own (migrations, cleanups, tombstone
+     purge, a pull from Box) do NOT call it: a page must still load, and
+     they are housekeeping, not edits. A page that does not catch the error
+     gets a toast from ui.js. */
   /** Throws unless writing is allowed right now. opts.maintenanceOverride is
       for the bulk importer itself, which runs AS the superuser. */
   function assertWritable(opts) {
@@ -1351,6 +1361,7 @@
 
   /** Capture the current state of project `id` as a new version. */
   function saveVersion(id, opts) {
+    if (!(opts && opts.auto)) assertWritable();   // an automatic version rides a save that was already checked
     const db = readDb();
     const r = db.projects[id];
     if (!r) return null;
@@ -1507,6 +1518,7 @@
   /** Capture the current projection for a period under a label. `rowsFor` is a
       function(project) → { projId, name, client, rating, amount } for the month. */
   function captureSnapshot(year, month, label, projects, rowsFor) {
+    assertWritable();
     const db = readDb();
     db.snapshots = db.snapshots || {};
     const pk = periodKey(year, month);
@@ -1664,6 +1676,7 @@
   function assertReconAdmin() { if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can work the revenue book.'); }
   function reconWho() { const cu = getCurrentUser() || {}; const ri = (typeof realIdentityLabel === 'function' ? realIdentityLabel() : null) || {}; return { by: ri.username || cu.username || '', byName: ri.name || cu.name || '' }; }
   function reconEdit(year, fn) {
+    assertWritable();
     const rev = readRevenue(); rev.recon = rev.recon || {};
     const y = rev.recon[String(year)] = rev.recon[String(year)] || { months: {}, cells: {} };
     y.months = y.months || {}; y.cells = y.cells || {};
@@ -2319,6 +2332,7 @@
   /** Explicit re-stamp (e.g. an approved change order) — refreshes the frozen
       figures to the current inputs and clears `stale`. */
   function restampFinancials(id) {
+    assertWritable();
     const db = readDb();
     const r = db.projects[id];
     const catalog = (typeof window !== 'undefined') && window.RATES_CATALOG;
@@ -2492,6 +2506,7 @@
       "{Parent} — CHANGE ORDER n (Mon YYYY)", sharing the parent's Salesforce ID,
       with the prior contract frozen onto it as the diff baseline. */
   function createChangeOrder(parentId) {
+    assertWritable();
     const db = readDb();
     const parent = db.projects[parentId];
     if (!parent) return { error: 'Parent project not found.' };
@@ -2545,6 +2560,7 @@
       is priced as the whole revised scope, so the caller warns that it must
       be re-priced to just the added scope or the parent counts twice. */
   function detachChangeOrder(id) {
+    assertWritable();
     const db = readDb();
     const co = db.projects[id];
     if (!co || !isChangeOrder(co)) return { error: 'Not a change order.' };
@@ -2770,6 +2786,7 @@
   /** Commit a reconciliation: snapshot a version, store the per-month vector +
       grid tag, and re-stamp financials (billing held by the vector). */
   function commitReconcile(id, newCat, report) {
+    assertWritable();
     const db = readDb();
     const r = db.projects[id];
     if (!r || !report || report.status !== 'ok') return null;
@@ -2889,6 +2906,7 @@
       Unlike a slip it changes the year — money is added or removed, not moved —
       and like a slip it stays open (red everywhere) until someone reconciles it. */
   function recordAdjustment(projectId, adj) {
+    assertWritable();
     if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can adjust a project plan.');
     const db = readDb();
     const p = db.projects[projectId];
@@ -2925,6 +2943,7 @@
      months" actually means.
      ============================================================ */
   function shiftSchedule(projectId, months) {
+    assertWritable();
     if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can move a project schedule.');
     const n = parseInt(months, 10);
     if (!n) return null;
@@ -2980,6 +2999,7 @@
   /** Clear the "shift the staffing allocations too" flag — called by the
       Staffing page after the allocations were moved, or dismissed. */
   function clearStaffingShift(projectId) {
+    assertWritable();
     if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can clear a staffing-shift flag.');
     const db = readDb();
     const p = db.projects[projectId];
@@ -3287,6 +3307,7 @@
       from, so re-picking the carry month moves the existing slip instead of
       stacking a second one on top. */
   function recordSlip(projectId, slip) {
+    assertWritable();
     if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can move revenue between months.');
     const db = readDb();
     const p = db.projects[projectId];
@@ -3315,6 +3336,7 @@
 
   /** Drop a slip — used when a cell's status stops being 'slipped'. */
   function removeSlip(projectId, match) {
+    assertWritable();
     if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can move revenue between months.');
     const db = readDb();
     const p = db.projects[projectId];
@@ -3333,6 +3355,7 @@
   /** Mark a slip settled. The money stays where the slip put it; this only
       clears the red. */
   function reconcileSlip(projectId, slipId, on) {
+    assertWritable();
     if (!isAdmin(getCurrentUser())) throw new Error('Only an admin can reconcile a slip.');
     const db = readDb();
     const p = db.projects[projectId];
@@ -3979,6 +4002,7 @@
   const finNowYm = () => { const d = new Date(); return reconYmOf(d.getFullYear(), d.getMonth() + 1); };
   function finDb() { const r = readRevenue(); const f = r.fin || {}; return { lines: f.lines || {}, cycles: f.cycles || {}, opening: f.opening || {}, asked: f.asked || {} }; }
   function finEdit(fn) {
+    assertWritable();
     const rev = readRevenue(); rev.fin = rev.fin || {}; rev.fin.lines = rev.fin.lines || {}; rev.fin.cycles = rev.fin.cycles || {}; rev.fin.opening = rev.fin.opening || {}; rev.fin.asked = rev.fin.asked || {};
     const res = fn(rev.fin); writeRevenue(rev); return res;
   }

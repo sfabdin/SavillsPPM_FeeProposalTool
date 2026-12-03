@@ -132,5 +132,19 @@
       (o.body ? '<p>' + esc(o.body) + '</p>' : '') + acts + '</div>';
   }
 
+  /* A write refused because the tool is in maintenance mode (store.js
+     assertWritable) must never fail silently. Most buttons catch the error
+     and toast it themselves; this catches the ones that do not, so the
+     person always sees why nothing was saved. */
+  const onMaintenance = (err, ev) => {
+    if (!err || err.code !== 'MAINTENANCE') return;
+    try { toast(err.message); } catch (e) {}
+    if (ev && ev.preventDefault) ev.preventDefault();
+  };
+  try {
+    window.addEventListener('error', (ev) => onMaintenance(ev.error, ev));
+    window.addEventListener('unhandledrejection', (ev) => onMaintenance(ev.reason, ev));
+  } catch (e) {}
+
   window.UFC_UI = { toast, debounce, esc, MONTHS, monthLabel, ymLabel, fmtMoney, fmtMoneyFull, emptyState };
 })();
