@@ -174,7 +174,12 @@
     P.entries.forEach(e => {
       const existing = (e.id && book.byId[e.id]) || book.byName[(PREFIX + e.name).toLowerCase()] || null;
       if (existing) seen.add(existing.id);
-      const blocking = e.issues.some(x => /no Project ID|not P-nnnn|duplicate|no project name/.test(x)) || (!e.ym && e.kind !== 'cancelled' && !existing);
+      /* A job the sheet shows as cancelled that was never in the book has
+         nothing to cancel: creating it would only add a $0 lost record. It is
+         listed as skipped, with the reason, so the reviewer still sees it. */
+      const neverBooked = e.kind === 'cancelled' && !existing;
+      if (neverBooked) e.issues.push('cancelled, and never in the book');
+      const blocking = neverBooked || e.issues.some(x => /no Project ID|not P-nnnn|duplicate|no project name/.test(x)) || (!e.ym && e.kind !== 'cancelled' && !existing);
       const target = blocking ? null : targetOf(e, existing);
       const changes = [];
       let kind;

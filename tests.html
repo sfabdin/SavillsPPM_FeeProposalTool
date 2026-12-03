@@ -115,9 +115,15 @@
       results.push({ group: t.group, name: t.name, ok, detail });
     }
   }
+  /* A failed check THROWS. The helpers used to return the failure message,
+     and a message is truthy — so in `eq(..) && eq(..) && eq(..)` a failure in
+     the middle was passed along and only the last check decided the test. */
+  const fail = (msg) => { throw new Error(msg); };
   const near = (a, b, eps) => Math.abs(a - b) <= (eps == null ? EPS : eps);
   function eq(a, b, label, eps) {
-    if (!near(a, b, eps)) return `${label}: ${round(a)} ≠ ${round(b)} (Δ ${round(a - b)})`;
+    // text (or anything that is not a number) is compared exactly — the tolerance only means something for numbers
+    if (typeof a !== 'number' || typeof b !== 'number') { if (a === b) return true; fail(`${label}: ${JSON.stringify(a)} ≠ ${JSON.stringify(b)}`); }
+    if (!near(a, b, eps)) throw new Error(`${label}: ${round(a)} ≠ ${round(b)} (Δ ${round(a - b)})`);
     return true;
   }
   const round = (n) => Math.round(n * 100) / 100;
@@ -1175,7 +1181,7 @@
 
   /* ============ REVENUE RECONCILIATION (Finance's billing layer) ============ */
   (function () {
-    const sq = (x, y, label) => (x === y) ? true : label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y);
+    const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
     const revKey = 'savills-ppm-revenue-db:v1';
     const setup = () => { freshDb(); asAdmin(); localStorage.removeItem(revKey);
       return S.saveProject(base({ id: 'rc_a', project: { name: 'Recon A', client: 'Acme', status: 'active', rating: 1 },
@@ -1277,9 +1283,9 @@
       const copyRow = X.bookRows([copy], {}, C)[0];
       const r2 = (n) => Math.round(n * 100) / 100;
       return sq(before !== 12345 - series.passCost, true, 'the override changed the month') && sq(!!series.overridden, true, 'the series knows it is an override') &&
-             sq(r2(series.invoice), r2(12345 + series.passCost), 'invoice = typed fee + pass-through billed through') &&
-             sq(r2(lines.fee['2026-03']), 12345, 'the reconciliation fee line is the typed number') && sq(r2(row.map['2026-3']), r2(series.invoice), 'the projections export carries it') &&
-             sq(r2(snap), 12345, 'the lock snapshot froze the typed number') && sq(!!(copy.monthlyOverrides && copy.monthlyOverrides['2026-3']), true, 'the confirmed copy keeps the override') &&
+             sq(r2(series.invoice), r2(12345 + series.passClient), 'invoice = typed fee + pass-through billed through (at the client price, markup included)') &&
+             sq(r2(lines.fee['2026-03']), r2(12345 + series.passClient - series.passCost), 'the reconciliation fee line is the typed number plus the markup earned on the pass-through') && sq(r2(row.map['2026-3']), r2(series.invoice), 'the projections export carries it') &&
+             sq(r2(snap), r2(12345 + series.passClient - series.passCost), 'the lock snapshot froze that same fee line') && sq(!!(copy.monthlyOverrides && copy.monthlyOverrides['2026-3']), true, 'the confirmed copy keeps the override') &&
              sq(r2(copyRow.map['2026-3']), r2(series.invoice), 'and its book export shows it');
     });
     test('Recon · fee-share tick', 'a pass-through line ticked "fee share" reports as a fee share — red, in the fee-share total — while a vendor line stays a pass-through', () => {
@@ -1314,8 +1320,9 @@
       const s3 = S.intakeStatus(won({ intake: Object.assign({}, full, { firstAuth: 'no' }) }), { netFee: 100000 });
       const s4 = S.intakeStatus(won({ intake: Object.assign({}, full, { firstAuth: 'no', standalone: 'additive' }) }), { netFee: 100000 });
       const s5 = S.intakeStatus(won({ intake: Object.assign({}, full, { firstAuth: 'no', standalone: 'standalone' }) }), { netFee: 100000 });
-      // a fee share → the split details are asked for
-      const fsP = S.saveProject(base({ id: 'in_fs', project: Object.assign({}, p0.project, { intake: full }), assumptions: { feeShare: { enabled: true, pct: 10, mode: 'offtop', broker: 'CBRE' } } }), { force: true });
+      // a fee share → the split details are asked for (its own client: Zeta's booked in_a would make this a
+      // second authorization, and then standalone-or-additive is rightly asked too)
+      const fsP = S.saveProject(base({ id: 'in_fs', project: Object.assign({}, p0.project, { client: 'Omega Corp', intake: full }), assumptions: { feeShare: { enabled: true, pct: 10, mode: 'offtop', broker: 'CBRE' } } }), { force: true });
       const s6 = S.intakeStatus(fsP, { netFee: 100000 });
       // an earlier booked project for the same client answers row 1 by itself
       S.saveProject(base({ id: 'in_prior', project: { name: 'Zeta HQ 2024', client: 'zeta corp', status: 'closed', rating: 1 } }), { force: true });
@@ -1388,7 +1395,7 @@
              sq(by['P-0001'].lines.map(l => l.mode + ':' + l.cost + ':' + l.markupPct).join(), 'billed:67696:10', 'invoice above the fee → a billed line at cost + 10%') && sq(by['P-0001'].revenue + '|' + by['P-0001'].invoice, '6769.6|74465.6', 'the 10% is the revenue, the invoice is cost + fee') &&
              sq(by['P-0061'].lines.map(l => l.mode + ':' + l.cost).join(), 'managed:60151', 'invoice equal to the fee → a managed line Savills invoices the fee on') &&
              sq(by['P-0074'].lines[0].markupPct + '|' + by['P-0074'].issues.join(), '0|invoice with no fee', 'an invoice with no fee is flagged') &&
-             sq(by['P-0001'].status + '|' + by['P-0088'].status + '|' + by['P-0057'].status + '|' + by['P-0061'].status, 'closed|active|lost|active', 'billed → closed, committed → active, cancelled → lost') && sq(by['P-0088'].rating, 1, 'active is rated 1') &&
+             sq(by['P-0001'].status + '|' + by['P-0088'].status + '|' + by['P-0057'].status + '|' + by['P-0061'].status, 'closed|active|lost|submitted', 'billed → closed, committed → active, cancelled → lost, not yet committed → submitted') && sq(by['P-0088'].rating, 1, 'active is rated 1') &&
              sq(kinds, 'P-0001:close,P-0013:same,P-0088:new,P-0057:skip,P-0061:new,P-0074:new,P-0120:skip,P-0088:skip', 'matched and classified') &&
              sq(it['P-0001'].existing.id, old.id, 'matched by the legacy note') && sq(it['P-0013'].existing.id + '|' + it['P-0013'].target.project.name + '|' + /named/.test(it['P-0013'].issues.join()), same.id + '|JPMC Coat Racks (renamed by a leader)|true', 'matched by the id on the record; a leader\'s rename is kept and noted') && sq(it['P-0001'].changes.map(c => c.field).join(), 'month,status,rating,lines', 'the fields that move') &&
              sq(plan.missing.length + '|' + plan.missing[0].existing.id, '1|' + gone.id, 'a book record the export dropped is listed, not touched') &&
@@ -1522,8 +1529,8 @@
              sq(janEom.lines > 0 && jan[feeKey] != null, true, 'a snapshot covers the cycle month and the two after it') && sq(r2(jan[feeKey]), r2(L.fee['2026-02']), 'the January EOM already held February\'s working figure') &&
              sq(r2(flash.values[feeKey]), r2(L.fee['2026-02']), 'flash froze the working amount') && sq(r2(fin.values[feeKey]), r2(L.fee['2026-02']) - 1000, 'final froze the changed one') &&
              sq(/already taken/.test(twice), true, 'a snapshot is taken once') && sq(/Unknown snapshot/.test(kind), true, 'and is flash, final or eom') && sq(!!redo.at, true, 'unless replaced on purpose') &&
-             sq(r2(f2.priorEom), r2(L.fee['2026-02']), 'prior EOM is the previous cycle\'s EOM for this month') && sq(r2(f2.flash) + '|' + r2(f2.final) + '|' + r2(f2.eom), r2(L.fee['2026-02']) + '|' + (r2(L.fee['2026-02']) - 1000) + '|' + (r2(L.fee['2026-02']) - 1000), 'flash, final and the live EOM') &&
-             sq(f2.dPriorFlash + '|' + f2.dFinalFlash + '|' + f2.dEomFinal, '0|-1000|0', 'the deltas') &&
+             sq(r2(f2.priorEom), r2(L.fee['2026-02']), 'prior EOM is the previous cycle\'s EOM for this month') && sq(r2(f2.flash) + '|' + r2(f2.final) + '|' + r2(f2.eom), (r2(L.fee['2026-02']) - 1000) + '|' + (r2(L.fee['2026-02']) - 1000) + '|' + (r2(L.fee['2026-02']) - 1000), 'the replaced flash now holds the changed figure, as final and the live EOM do') &&
+             sq(f2.dPriorFlash + '|' + f2.dFinalFlash + '|' + f2.dEomFinal, '-1000|0|0', 'the deltas: the change now sits between the prior EOM and the replaced flash') &&
              sq(!!st.flash && !!st.final && !st.eom && !!st.priorEom, true, 'the stepper knows what has been taken');
     });
     test('Fin (TEST) · unbilled schedule', 'the schedule is derived from the lines: an opening balance typed once, each month\'s accruals less billings, a running balance, fee shares as negatives, and a comment that is typed or derived', () => {
@@ -1628,7 +1635,7 @@
     const trail = (act) => S.listActivity(null).filter(e => !act || e.action === act);
 
     test('Staffing · org chart', 'the BambooHR drop becomes a tree keyed by email; a leader\'s team is everyone under them, matched to the roster by email then by name, and the team scope narrows every view', () => {
-      freshTrail(); const sq = (x, y, label) => (x === y) ? true : label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y);
+      freshTrail(); const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
       ST.savePerson({ id: 'stp_jane', name: 'Jane Tester', capacityPct: 100, active: true });
       ST.savePerson({ id: 'stp_omar', name: 'Omar Reyes', capacityPct: 100, active: true, email: 'o.reyes@savills.us' });   // roster email differs from the pattern
       ST.savePerson({ id: 'stp_lee', name: 'Lee Park', capacityPct: 100, active: true });
@@ -2261,7 +2268,7 @@
     });
 
     test('Staffing · merge', 'actual hours follow the newer import wholesale, never a union of two copies\' keys, and hours under a merged-away person land on the survivor', () => {
-      const sq = (p, q, label) => (p === q) ? true : label + ': ' + JSON.stringify(p) + ' ≠ ' + JSON.stringify(q);
+      const sq = (p, q, label) => (p === q) ? true : fail(label + ': ' + JSON.stringify(p) + ' ≠ ' + JSON.stringify(q));
       const mk = (imp, actuals, extra) => Object.assign({ schemaVersion: 7, people: { p_a: { id: 'p_a', name: 'Ada' }, p_b: { id: 'p_b', name: 'Bo' } }, allocations: [], actuals, mappings: { users: {}, clockify: {} }, deleted: {}, meta: Object.assign({ monthHours: 172, clockifyImportedAt: imp, clockifyMonths: ['2026-10'], clockifyDropAt: imp, updatedAt: imp }, extra || {}) });
       // Box has the folded project name; a stale tab still has the old one — the same 40 hours under two keys
       const remote = mk('2026-11-17T10:00:00Z', { 'p_a|Acme — Lobby|2026-10': 40 });
@@ -2338,7 +2345,7 @@
     });
     test('Staffing · round trip', 'month and percent cells read every way Excel writes them; bad rows are refused with the row number, not applied', () => {
       const RT = window.UFC_StaffRoundTrip; if (!RT) return 'UFC_StaffRoundTrip not present';
-      const ym = (v, want) => RT.parseYm(v) === want ? true : 'parseYm(' + JSON.stringify(v) + ') = ' + RT.parseYm(v) + ' ≠ ' + want;
+      const ym = (v, want) => RT.parseYm(v) === want ? true : fail('parseYm(' + JSON.stringify(v) + ') = ' + RT.parseYm(v) + ' ≠ ' + want);
       const chk = [ym('2026-09', '2026-09'), ym('2026-9', '2026-09'), ym('2026-09-15', '2026-09'), ym('Sep-26', '2026-09'), ym('Sep 2026', '2026-09'), ym('September 2026', '2026-09'), ym('9/2026', '2026-09'),
         ym(new Date(Date.UTC(2026, 8, 1)), '2026-09'), ym(46266, '2026-09'), ym('soon', null), ym('', null),
         RT.parsePct('60%') === 60 || 'pct 60%', RT.parsePct(0.6) === 60 || 'pct 0.6', RT.parsePct(60) === 60 || 'pct 60', RT.parsePct('abc') === null || 'pct abc'].filter(x => x !== true);
@@ -2678,7 +2685,7 @@
     const coLone = S.saveProject(base({ project: { name: 'Nowhere Plaza CO 01 - Extension', client: 'Acme', status: 'active' } }));
     document.dispatchEvent(new CustomEvent('ufc:remote-updated', { detail: { projects: true } }));
     test('Staffing · change orders', 'a "- CO#n" record rolls into the same client\'s project by name; a CO-shaped name with no parent stays its own project', () => {
-      const sq = (a, b, label) => a === b || label + ': ' + JSON.stringify(a) + ' ≠ ' + JSON.stringify(b);
+      const sq = (a, b, label) => a === b || fail(label + ': ' + JSON.stringify(a) + ' ≠ ' + JSON.stringify(b));
       const r1 = sq(ST.coStem('Acme - Harbor Tower - CO#2', 'Acme'), 'Harbor Tower', 'stem: client prefix and the CO suffix stripped'); if (r1 !== true) return r1;
       const r2 = sq(ST.coStem('Harbor Tower CO 02 - PPM Extension', ''), 'Harbor Tower', 'stem: "CO 02 - …" form'); if (r2 !== true) return r2;
       const r3 = sq(ST.coStem('Staff Aug - Rasam - (CO 01 - Extension)', ''), 'Staff Aug - Rasam', 'stem: parenthesised form'); if (r3 !== true) return r3;
@@ -2952,7 +2959,7 @@
     if (!C) { test('Confirmed book', 'module loads', () => 'UFC_Confirm not present'); return; }
     const YM = '2026-09';            // the period label
     let ID = '';                     // the book id, set by open()
-    const sq = (x, y, label) => (x === y) ? true : label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y);
+    const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
     const rec = (id, leadId, extra) => Object.assign(base({ id, project: Object.assign({ name: 'P ' + id, client: 'Acme', status: 'active', leadId }, extra || {}) }), { updatedAt: '2026-09-01T00:00:00Z' });
     const book = () => [
       rec('cb_a', 'esobel'),                                   // Emily alone
@@ -3239,7 +3246,7 @@
                sq(!!copy._carried, true, 'the carried copy stays carried') && sq(copy.project.name, 'P cb_c', 'the locked figures/record did not change') &&
                sq(after, before, 'nothing on the copy changed but the stamp') &&
                sq(copy._lateConfirmedBy, 'jsantoro', 'stamped with his id') && sq(copy._lateReason, 'Was out on site all week', 'and his reason') &&
-               sq(c.carried.join(','), 'unassigned', 'no longer listed as carried') && sq(C.cycleSummary(ID).lateReviews, 1, 'awaiting review') &&
+               sq(c.carried.join(','), 'esobel,unassigned', 'Jeff is no longer listed as carried; Emily, who has not confirmed, still is') && sq(C.cycleSummary(ID).lateReviews, 1, 'awaiting review') &&
                sq(C.statusFor(c, 'jsantoro', recs).k, 'confirmed', 'tracker: confirmed') &&
                sq(w.kind, 'quiet', 'nothing left to nag about');
       } finally { restore(); }
@@ -3288,7 +3295,12 @@
         catch (e) { if (!/Acknowledge/.test(e.message)) return e.message; }
         const a = C.acknowledgeMissed(oldId, 'jsantoro', { now: '2026-10-02T10:05:00Z' });
         const c = C.getCycle(oldId); const copy = c.projects.cb_c;
-        const w1 = C.widgetState(jeff, '2026-10-02T11:00:00');
+        // The widget reads the LIVE book for what he owes on the open one, so his projects have to be in it.
+        const dbKey = 'savills-ppm-fee-db:v1'; const prevDb = localStorage.getItem(dbKey);
+        const liveDb = { schemaVersion: 2, projects: {} }; book().forEach(r => { liveDb.projects[r.id] = r; });
+        localStorage.setItem(dbKey, JSON.stringify(liveDb));
+        let w1; try { w1 = C.widgetState(jeff, '2026-10-02T11:00:00'); }
+        finally { if (prevDb == null) localStorage.removeItem(dbKey); else localStorage.setItem(dbKey, prevDb); }
         const st = C.statusFor(c, 'jsantoro', book());
         const k = C.confirm(nxt.id, 'jsantoro', { records: book(), now: '2026-10-02T11:30:00Z' });
         return sq(w0.kind + '/' + w0.mode, 'missed/ack', 'nag says acknowledge') && sq(w0.next && w0.next.id, nxt.id, 'and names the new book') &&
@@ -3397,7 +3409,7 @@
   /* ============ REPORTING YEARS + THE SHARED PROJECTIONS WRITER ============ */
   (function () {
     const X = window.UFC_ProjectionsXlsx;
-    const sq = (x, y, label) => (x === y) ? true : label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y);
+    const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
     const prevId = S.getRealIdentity();
     const restore = () => { if (prevId) S.setRealIdentity(prevId); else S.setRealIdentity(null); };
     test('Reporting years', 'default is this year and next; a leadership admin moves it; a leader cannot', () => {
@@ -3474,7 +3486,7 @@
      pass-through snapshot that edits never refreshed, and honoured a hidden
      import month over the leader's timeline and cost. */
   (function () {
-    const sq = (x, y, label) => (x === y) ? true : label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y);
+    const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
     const r2 = (n) => Math.round(n * 100) / 100;
     const sw = (over) => Object.assign({
       id: 'sw_' + Math.random().toString(36).slice(2, 8), createdAt: '2026-07-17T00:00:00Z', updatedAt: '2026-09-01T00:00:00Z',
