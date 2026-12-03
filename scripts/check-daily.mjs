@@ -47,5 +47,17 @@ let r2 = res(); await handler({ headers: { authorization: 'Bearer wrong' } }, r2
 delete process.env.CLOCKIFY_API_KEY; let r3 = res(); await handler({ headers: { authorization: 'Bearer s3cret' } }, r3); ck('right secret, Clockify not configured → 501 with the fix', r3.code === 501 && /CLOCKIFY_API_KEY/.test(r3.body.detail));
 process.env.CLOCKIFY_API_KEY = 'k'; process.env.CLOCKIFY_WORKSPACE_ID = 'w'; delete process.env.BOX_CCG_CLIENT_ID;
 let r4 = res(); await handler({ headers: { authorization: 'Bearer s3cret' } }, r4); ck('Box server auth not configured → 501 naming the three variables', r4.code === 501 && /BOX_CCG_CLIENT_ID/.test(r4.body.detail), JSON.stringify(r4.body));
+// the first-open pull (?pull=1): a signed-in collaborator, no cron secret, no Box server app
+{ const r = res(); await handler({ query: { pull: '1' }, headers: {} }, r); ck('?pull=1 without a Box session → 401', r.code === 401, JSON.stringify(r.body)); }
+{ const realFetch = globalThis.fetch; delete process.env.BOX_CCG_CLIENT_ID;
+  globalThis.fetch = async (url, o) => /users\/me/.test(url) ? json({ login: 'Ada@Savills.us' }) : /api\.box\.com\/2\.0\/folders\//.test(url) ? json({ id: 'f' }) : fakeFetch(url, o);
+  try {
+    const r = res(); await handler({ query: { pull: '1' }, headers: { authorization: 'Bearer user-session' } }, r);
+    ck('?pull=1 as a collaborator returns the drop, stamped first-open and by whom', r.code === 200 && r.body.drop && r.body.drop.source === 'first-open' && r.body.drop.pulledBy === 'ada@savills.us' && r.body.drop.actuals.rows === 2, JSON.stringify(r.body && r.body.error));
+    ck('?pull=1 without the Box app leaves the write to the browser', r.body && r.body.box === null);
+    globalThis.fetch = async (url, o) => /users\/me/.test(url) ? json({ login: 'someone@gmail.com' }) : fakeFetch(url, o);
+    const r2 = res(); await handler({ query: { pull: '1' }, headers: { authorization: 'Bearer outsider' } }, r2);
+    ck('?pull=1 refuses a non-Savills account', r2.code === 403, JSON.stringify(r2.body));
+  } finally { globalThis.fetch = realFetch; } }
 console.log(`\n${checks - fails}/${checks} daily-pull checks passed`);
 process.exit(fails ? 1 : 0);

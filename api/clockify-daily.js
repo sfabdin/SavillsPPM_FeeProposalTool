@@ -28,9 +28,17 @@
                                                Authorization: Bearer <secret>
      BOX_FOLDER_ID (optional)                  the shared folder; defaults to
                                                the app's folder id
+
+   WITHOUT THE BOX APP (?pull=1, Dec 2026)
+     When the CCG app is not authorised, the staffing page does the same job
+     on the first open of the day: it calls /api/clockify-daily?pull=1 with
+     the viewer's Box session (a signed-in collaborator, like /api/clockify),
+     gets the drop back as JSON, and writes clockify-latest.json to Box with
+     that session (Box.writeClockifyDrop). Needs only the Clockify pair.
    ============================================================ */
 import { buildDrop, ClockifyError } from './_clockify.js';
-import { boxToken, writeDrop, cronAuthorized, jobStatus } from './_boxserver.js';
+import { boxToken, writeDrop, cronAuthorized, jobStatus, serverAuthConfigured } from './_boxserver.js';
+import { requireCollaborator } from './_auth.js';
 
 export const config = { maxDuration: 60 };
 
@@ -38,6 +46,7 @@ const DROP_NAME = 'clockify-latest.json';
 
 export default async function handler(req, res) {
   if (jobStatus(req, res, { clockify: !!(process.env.CLOCKIFY_API_KEY && process.env.CLOCKIFY_WORKSPACE_ID), __names: { clockify: 'CLOCKIFY_API_KEY / CLOCKIFY_WORKSPACE_ID' } })) return;
+  if (req.query && 'pull' in req.query) return firstOpenPull(req, res);
   if (!cronAuthorized(req, res)) return;
   const key = process.env.CLOCKIFY_API_KEY, ws = process.env.CLOCKIFY_WORKSPACE_ID;
   if (!key || !ws) { res.status(501).json({ error: 'not configured', detail: 'Set CLOCKIFY_API_KEY and CLOCKIFY_WORKSPACE_ID.' }); return; }
@@ -52,5 +61,26 @@ export default async function handler(req, res) {
   } catch (e) {
     const code = e instanceof ClockifyError ? 502 : (e && e.code) || 500;
     res.status(code).json({ error: e instanceof ClockifyError ? 'clockify ' + e.status : 'daily pull failed', detail: String((e && (e.detail || e.message)) || e).slice(0, 400) });
+  }
+}
+
+/** The first-open pull: a signed-in collaborator asks, the drop comes back as
+    JSON, and the browser writes it to Box with its own session. When the
+    server-side Box app happens to be configured it writes it here instead. */
+async function firstOpenPull(req, res) {
+  const login = await requireCollaborator(req, res, { limit: 4 });
+  if (!login) return;
+  const key = process.env.CLOCKIFY_API_KEY, ws = process.env.CLOCKIFY_WORKSPACE_ID;
+  if (!key || !ws) { res.status(501).json({ error: 'not configured', detail: 'Set CLOCKIFY_API_KEY and CLOCKIFY_WORKSPACE_ID.' }); return; }
+  try {
+    const drop = await buildDrop({ key, ws });
+    drop.pulledBy = login; drop.source = 'first-open';
+    let box = null;
+    if (serverAuthConfigured()) { try { box = await writeDrop(await boxToken(), DROP_NAME, drop); } catch (e) { box = { error: String(e && e.message || e).slice(0, 200) }; } }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ ok: true, drop, box });
+  } catch (e) {
+    const code = e instanceof ClockifyError ? 502 : (e && e.code) || 500;
+    res.status(code).json({ error: e instanceof ClockifyError ? 'clockify ' + e.status : 'pull failed', detail: String((e && (e.detail || e.message)) || e).slice(0, 400) });
   }
 }
