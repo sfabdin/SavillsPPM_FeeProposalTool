@@ -14,10 +14,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Install Playwright
+      - name: Install Playwright and ESLint
         run: |
-          npm install --no-save playwright
+          npm install --no-save playwright eslint@10 globals
           npx playwright install --with-deps chromium
+      - name: Lint (a name nothing defines fails; unused variables are reported)
+        run: npx eslint .
       - name: HTML hygiene (every page parses cleanly)
         run: node scripts/check-html.mjs
       - name: Regression suite (tests.html)

@@ -26,3 +26,6 @@ design-system/fonts/gotham/*.otf
 # Executive Reporting's dev fixtures: synthetic projects, but real client and
 # leader names. The fixtures mode only runs on localhost, so nothing deployed reads them.
 exec-reporting/fixtures/
+
+# Lint config: CI's, not the app's.
+eslint.config.mjs
