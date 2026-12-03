@@ -2259,9 +2259,18 @@
       let sBody = '';
       if (gBehind.length) sBody += grp('Behind', 'more than a month of their own hours missing', gBehind.length) + gBehind.map(rowHtml).join('');
       if (gOk.length) sBody += grp('On target', 'nothing to do', gOk.length) + gOk.map(rowHtml).join('');
+      /* Not measured: each row has an × to take the person off the list —
+         they left the firm, or they are a second record for someone already
+         here ("Kyri" beside "Kyri Yerou"). A likely twin is named on the row. */
+      const canTidy = viewMode === 'lead';   // the full module only — a revenue leader's team view reads this list, it does not edit the roster
+      const nmX = (id) => !canTidy ? '' : `<button type="button" class="nm-x" data-nm-x="${esc(id)}" title="Take off this list — they left, or this is a duplicate">×</button>`;
+      const twinNote = (id) => { if (!canTidy) return ''; const d = S.likelyDuplicates(id)[0]; return d ? ` · <span style="color:#8a6d00">looks like <b>${esc(d.name)}</b></span> — <a href="#" data-nm-x="${esc(id)}">same person? merge</a>` : ''; };
+      const nmRow = (r) => rowHtml(r).replace('<td class="pname">', '<td class="pname">' + nmX(r.person.id));
       if (gNot.length + unShown.length) sBody += grp('Not measured', 'on leave all window, or no hours can arrive for them', gNot.length + unShown.length)
-        + gNot.map(rowHtml).join('')
-        + unShown.map(u => `<tr><td class="pname">${esc(u.person.name)}<div class="vmini">${esc(u.person.title || '')}</div></td><td colspan="5" style="color:var(--sav-steel);font-size:12px">${esc(u.reason)} — <a href="#" data-goto-tab="mapping">fix in Mapping →</a></td></tr>`).join('');
+        + gNot.map(nmRow).join('')
+        + unShown.map(u => `<tr><td class="pname">${nmX(u.person.id)}${esc(u.person.name)}<div class="vmini">${esc(u.person.title || '')}</div></td><td colspan="5" style="color:var(--sav-steel);font-size:12px">${esc(u.reason)} — <a href="#" data-goto-tab="mapping">fix in Mapping →</a>${twinNote(u.person.id)}</td></tr>`).join('');
+      const leftN = (comp.left || []).filter(p => !q2 || p.name.toLowerCase().includes(q2)).length;
+      if (leftN) sBody += `<tr><td colspan="6" style="font-size:12px;color:var(--sav-steel);padding:8px 0">${leftN} ${leftN === 1 ? 'person' : 'people'} marked as left the firm ${leftN === 1 ? 'is' : 'are'} not listed — <a href="#" data-goto-tab="mapping">see or undo in Mapping →</a></td></tr>`;
       bodyHtml = `<div class="hm-wrap"><table class="dt"><thead><tr>
           <th style="width:24%">Person</th><th>Trend · ${ms.length} month${ms.length === 1 ? '' : 's'}</th>
           <th class="num">Logged</th><th class="num">Their bar</th><th class="num">Missing</th><th class="num">Avg lag</th>
@@ -2329,7 +2338,65 @@
     });
     wireGoto('#p-compliance');
     wireLateness();
+    wireNotMeasured();
     const em = $('#email-clockify'); if (em) em.onclick = () => openMailModal();
+  }
+
+  /* The × on a Not measured row opens a strip under it with the two honest
+     reasons to take someone off: they left (a month, undoable in Mapping),
+     or they are the same person as another record (merge — hours,
+     allocations and the Clockify mapping move onto one record, which keeps
+     the fuller name). Both save to the shared staffing file, so the row is
+     gone for every admin, not only in this browser. */
+  function wireNotMeasured() {
+    const closePanels = () => $$('#p-compliance tr.nm-panel').forEach(x => x.parentNode.removeChild(x));
+    $$('#p-compliance [data-nm-x]').forEach(b => b.onclick = (e) => {
+      e.preventDefault();
+      const pid = b.dataset.nmX, person = S.getPerson(pid);
+      const tr = b.closest('tr'); if (!person || !tr) return;
+      const open = tr.nextElementSibling;
+      const wasOpen = !!(open && open.classList.contains('nm-panel'));
+      closePanels();
+      if (wasOpen) return;
+      const db = S.readDb();
+      let lastYm = null;
+      Object.keys(db.actuals || {}).forEach(k => { const [id, , ym] = k.split('|'); if (id === pid && (!lastYm || ym > lastYm)) lastYm = ym; });
+      const defLeft = person.leftYm || lastYm || S.ymAdd(S.currentYM(), -1);
+      const twins = S.likelyDuplicates(pid), twinIds = new Set(twins.map(t => t.id));
+      const others = S.listPeople().filter(p => p.id !== pid && !twinIds.has(p.id) && !p.isPool);
+      const opt = (p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.title ? ' — ' + esc(p.title) : ''}</option>`;
+      const sel = `<select data-nm-into style="max-width:260px"><option value="">Pick who…</option>${twins.length ? `<optgroup label="Looks like">${twins.map(opt).join('')}</optgroup><optgroup label="Everyone else">` : ''}${others.map(opt).join('')}${twins.length ? '</optgroup>' : ''}</select>`;
+      const panel = document.createElement('tr');
+      panel.className = 'nm-panel';
+      panel.innerHTML = `<td colspan="6" style="background:#f7f5f1;padding:10px 12px;border-left:3px solid var(--sav-teal)">
+        <div style="font-size:12.5px;margin-bottom:8px">Take <b>${esc(person.name)}</b> off this list because…</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12.5px">
+          <span>they left the firm — last month <input type="month" data-nm-leftym value="${esc(defLeft)}" style="font:inherit;font-size:12px"> <button type="button" class="btn btn-secondary" data-nm-left>Mark as left</button></span>
+          <span>or they are the same person as ${sel} <button type="button" class="btn btn-secondary" data-nm-merge ${twins.length ? '' : 'disabled'}>Merge</button></span>
+          <a href="#" data-nm-cancel>Cancel</a>
+        </div>
+        <div class="vmini" style="margin-top:6px">Marking as left also takes them off the chase list and the nudges; undo it in Mapping. Merging moves their hours, allocations and Clockify mapping onto one record, keeps the fuller name, and cannot be undone.</div>
+      </td>`;
+      tr.after(panel);
+      const into = panel.querySelector('[data-nm-into]'), mergeBtn = panel.querySelector('[data-nm-merge]');
+      if (twins.length) into.value = twins[0].id;
+      into.onchange = () => { mergeBtn.disabled = !into.value; };
+      panel.querySelector('[data-nm-cancel]').onclick = (ev) => { ev.preventDefault(); closePanels(); };
+      panel.querySelector('[data-nm-left]').onclick = () => {
+        const ym = panel.querySelector('[data-nm-leftym]').value;
+        if (!/^\d{4}-\d{2}$/.test(ym)) { toast('Pick the last month they were here.'); return; }
+        S.setPersonLeft(pid, ym);
+        toast(`${person.name} marked as left in ${S.ymLabel(ym)} — off this list, the chase list and the nudges. Undo it in Mapping.`, 'ok');
+        renderCompliance();
+      };
+      mergeBtn.onclick = () => {
+        if (!into.value) return;
+        const r = S.mergeDuplicate(pid, into.value);
+        if (!r) { toast('Could not merge those two.'); return; }
+        toast(`Merged — ${r.dropped} is now ${r.kept}${r.hours ? ` (${Math.round(r.hours)} h moved)` : ''}.`, 'ok');
+        renderCompliance();
+      };
+    });
   }
 
   /* ---------- EMAIL CLOCKIFY STATUS · composed here, sent by hand ----------

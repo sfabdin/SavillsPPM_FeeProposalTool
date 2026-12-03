@@ -438,6 +438,51 @@
     logStaff('staff-person-merge', { from: (from && from.name) || fromId, into: to.name, rows, hours: Math.round(hours) });
     return { rows, hours };
   }
+  /** DUPLICATES — the same person under two roster names: "Kyri" and "Kyri
+      Yerou", "Anthony M." and his full name, "lrosenswell" (a Clockify login)
+      and "Lee Rosen-Swell". Returns the other roster records that look like
+      this person, best guess first. A guess only: the page offers it, a
+      person confirms it, mergePeople does it. */
+  function likelyDuplicates(personId) {
+    const db = readDb(), me = db.people[personId];
+    if (!me || !me.name) return [];
+    const toks = (n) => cleanName(flipComma(n)).toLowerCase().replace(/[^a-z\s-]/g, '').replace(/-/g, '').split(/\s+/).filter(Boolean);
+    const squeeze = (t) => t.join('');
+    const a = toks(me.name);
+    if (!a.length) return [];
+    const looksAlike = (b) => {
+      if (!b.length) return false;
+      if (squeeze(a) === squeeze(b)) return true;                                   // "Rosen-Swell" / "Rosen Swell"
+      // a login squeezed from first initial + surname: "lrosenswell" ↔ Lee Rosen-Swell
+      if (a.length === 1 && b.length > 1 && a[0].length > 4 && a[0] === b[0][0] + squeeze(b.slice(1))) return true;
+      if (b.length === 1 && a.length > 1 && b[0].length > 4 && b[0] === a[0][0] + squeeze(a.slice(1))) return true;
+      if (a[0] !== b[0] || a[0].length < 2) return false;                           // everything below shares the first name
+      if (a.length === 1 || b.length === 1) return true;                            // "Kyri" ↔ "Kyri Yerou"
+      const sa = a[a.length - 1], sb = b[b.length - 1];
+      if (sa.length <= 1 || sb.length <= 1) return sa[0] === sb[0];                 // "Anthony M." ↔ "Anthony M…"
+      return namesMatch(me.name, b.join(' '));
+    };
+    const hours = {};
+    Object.entries(db.actuals || {}).forEach(([k, h]) => { const id = k.split('|')[0]; hours[id] = (hours[id] || 0) + h; });
+    return Object.values(db.people)
+      .filter(p => p.id !== personId && p.name && !p.isPool && looksAlike(toks(p.name)))
+      .sort((x, y) => (hours[y.id] || 0) - (hours[x.id] || 0) || nameQuality(y.name) - nameQuality(x.name));
+  }
+  /** Which of two names for one person to keep: a full "First Last" over a
+      single word, a login or an initial. */
+  function nameQuality(n) {
+    const s = cleanName(n), t = s.split(/\s+/);
+    return (t.length > 1 ? 4 : 0) + (/[A-Z]/.test(s) ? 2 : 0) + (t.every(w => w.replace(/[^A-Za-z]/g, '').length > 1) ? 2 : 0) + Math.min(s.length, 30) / 100;
+  }
+  /** Merge two records for one person, keeping the better name: the record
+      with the fuller name survives, the other folds into it. */
+  function mergeDuplicate(idA, idB) {
+    const a = getPerson(idA), b = getPerson(idB);
+    if (!a || !b || idA === idB) return null;
+    const [from, to] = nameQuality(b.name) > nameQuality(a.name) ? [a, b] : [b, a];
+    const r = mergePeople(from.id, to.id);
+    return r ? Object.assign({ kept: to.name, kept_id: to.id, dropped: from.name }, r) : null;
+  }
   /** Employment type in one control — the Mapping dropdown writes this.
       'full'     → billable, capacity 100% (the default everyone starts at)
       'part'     → billable, capacity = the given % of a full month; every
@@ -2111,7 +2156,7 @@
         • people with no hours on record at all can't be measured → they
           come back in `untracked`, not as a 0% row
       opts.clockifyUsers (optional) sharpens the untracked reason text.
-      Returns { months, rows, untracked, prorata, nowYm }. */
+      Returns { months, rows, untracked, left, prorata, nowYm }. */
   /* How much of the CURRENT month can fairly be expected so far.
      People log in arrears — end of day, end of week — so the month is judged
      by working days elapsed (Mon–Fri, before today) minus a grace of one
@@ -2155,7 +2200,7 @@
       return namesMatch(person.name, u.name) && !userExcluded(u.name, person.id);
     });
 
-    const rows = [], untracked = [];
+    const rows = [], untracked = [], left = [];
     listPeople().forEach(person => {
       if (!inView(person)) return;
       const logged = perPM[person.id] || {};
@@ -2163,6 +2208,11 @@
       // A start month set by hand wins; otherwise the first month with hours.
       const joined = person.joinedYm || firstEver[person.id] || null;
       const joinedByHand = !!person.joinedYm;
+      /* Someone marked as left is off the list once the window is entirely
+         after their last month — and straight away if they never logged an
+         hour, since there is nothing of theirs to show. They come back in
+         `left` (for a count and an undo link), not as a Not measured row. */
+      if (person.leftYm && (!joined || (ms.length && ms.every(ym => hasLeftBy(person, ym))))) { left.push(person); return; }
       if (!joined) {
         const reason = !ckUsers.length ? 'no hours on record — not started, or not mapped to Clockify'
           : (hasCkMapping(person) ? 'mapped to Clockify, but no hours have arrived yet' : 'no Clockify user mapped');
@@ -2171,10 +2221,6 @@
       }
       const cap = capacityHours(person);
       const leaveMs = onLeave[person.id];
-      if (person.leftYm && ms.length && ms.every(ym => hasLeftBy(person, ym))) {
-        untracked.push({ person, reason: 'left the firm in ' + ymLabel(person.leftYm) });
-        return;
-      }
       const byMonth = {}; let expectedMonths = 0, okMonths = 0, totLogged = 0, totCap = 0, leaveMonths = 0, shortfall = 0;
       ms.forEach(ym => {
         if (ym < joined) { byMonth[ym] = null; return; }
@@ -2215,7 +2261,7 @@
       });
     });
     rows.sort((a, b) => b.behindHrs - a.behindHrs || a.lastPct - b.lastPct);
-    return { months: ms, rows, untracked, prorata, nowYm, expect };
+    return { months: ms, rows, untracked, left, prorata, nowYm, expect };
   }
 
   /* ---------- "behind": more than one month of their own hours missing ----------
@@ -3564,7 +3610,7 @@
     // the fee-keyed model
     INTERNAL_LINES, INTERNAL_ORDER, allocKey, keyParts, describeKey, keyForRef, labelIndex, planProjects, projectRefToTarget, resolveClockify, actualsIndex, clockifyNamesFor, unmappedClockify, clockifyProjectRows, legacyProjects, retargetLegacy, placeName, splitShares, sfHit, resolveLegacyName, pickFeeId, migrateToFeeKeys, ensureModel,
     mappingFlags, flagMapping, clearMappingFlag, unclaimedClockifyProjects, claimClockifyForFee, applyMappingSeeds, MAPPING_SEEDS, mergePeople, surnameSimilarity, applyCleanupSeed, applyCleanupSeeds, CLEANUP_SEEDS,
-    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
+    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
     allocationsForFeeProject, shiftAllocationsForFeeProject, pendingContractShifts,
     // clockify
     analyzeClockify, commitClockify, clearActuals,

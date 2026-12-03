@@ -147,6 +147,9 @@ table.dt thead th { font-family:var(--font-display); font-size:9.5px; letter-spa
 table.dt thead th.num, table.dt td.num { text-align:right; font-variant-numeric:tabular-nums; }
 table.dt tbody tr:hover { background:#fbfbfa; }
 .pname { font-family:var(--font-display); font-weight:600; color:var(--sav-navy); }
+/* Clockify Reporting · Not measured: the × that takes someone off the list (left the firm, or a duplicate record) */
+.nm-x { float:right; border:0; background:none; color:#9a9aa3; font-size:16px; line-height:1; padding:0 4px; cursor:pointer; }
+.nm-x:hover, .nm-x:focus-visible { color:#8f2418; }
 .badge { font-size:9.5px; font-weight:700; padding:2px 7px; border-radius:3px; letter-spacing:0.03em; }
 .badge.active { color:#1f7a44; background:#e6f3ea; }
 .badge.pursuit { color:#8a6d00; background:#fdf3c7; }
