@@ -173,9 +173,41 @@
       viewMode = (m === 'leader' || m === 'team') ? m : 'lead';
       return viewMode;
     }
-    if (teamFor()) { viewMode = 'team'; return 'team'; }
-    if (leaderCapable()) { viewMode = 'leader'; return 'leader'; }
+    // A revenue leader picks between the team view and "My projects" (time vs
+    // plan, their own Clockify mapping). The choice is remembered per browser.
+    const team = teamFor(), capable = leaderCapable();
+    let pick = null; try { pick = new URLSearchParams(location.search).get('view') || localStorage.getItem(LEADER_VIEW_KEY); } catch (e) { pick = null; }
+    if (pick === 'leader' && capable) { viewMode = 'leader'; return 'leader'; }
+    if (team) { viewMode = 'team'; return 'team'; }
+    if (capable) { viewMode = 'leader'; return 'leader'; }
     return null;
+  }
+  const LEADER_VIEW_KEY = 'ufc_staff_leader_view_v1';
+  /** The real sign-in is an admin — true too while an admin previews a leader with "Viewing as". */
+  function adminHere() {
+    try {
+      const realU = (STORE.getRealIdentity && STORE.getRealIdentity()) || {};
+      return !!((STORE.isAdmin && STORE.isAdmin()) || (realU.username && STORE.adminEmails && STORE.adminEmails().includes(String(realU.username).toLowerCase())));
+    } catch (e) { return false; }
+  }
+  /** May the signed-in leader change this project's staffing? Their own projects only (lead, relationship owner, team, grant, delegate). */
+  function ownsFee(feeId) {
+    try { const p = STORE.listProjects().find(x => String(x.id) === String(feeId)); return !!p && STORE.userOwnsProject(p, STORE.getCurrentUser()); } catch (e) { return false; }
+  }
+  /* LEADER WRITE GUARD — installed on UFC_Staff, so it sits under every save
+     and delete on the page (the modal, the row buttons, the contract bridge,
+     the duplicate fixer). In a leader's view a row may change only when it is
+     on a project they own; a leave or time-off line only for one of their own
+     people. Other leaders' projects stay visible and read-only. Admins, and
+     an admin previewing a leader, are never stopped. */
+  function leaderWriteGuard(kind, row) {
+    if (viewMode === 'lead' || adminHere()) return null;
+    if (row.feeId) return ownsFee(row.feeId) ? null : 'That allocation is on another leader\'s project. Ask them, or an admin, to change it.';
+    if (row.internal) {
+      const team = S.viewTeam();
+      return (!team || team.includes(row.personId)) ? null : 'You can log leave and internal time only for people on your team.';
+    }
+    return 'Only an admin can change a row that is not filed under one of your projects.';
   }
   function applyView() {
     const leader = viewMode === 'leader', team = viewMode === 'team';
@@ -183,14 +215,25 @@
     document.body.classList.toggle('team-view', team);
     if (team) { const sc = teamFor(); S.setViewTeam(sc ? sc.people : []); S.setViewProjects(sc ? sc.projects : []); if (/^(sources|mapping)$/.test(state.tab)) state.tab = 'allocations'; }
     else { S.setViewTeam(null); S.setViewProjects(null); }
-    const sw = $('#view-switch'); if (sw) { sw.hidden = !staffAccessOk(); $$('#view-switch [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === viewMode)); }
+    const sw = $('#view-switch'); if (sw) {
+      const admin = staffAccessOk();
+      sw.hidden = !(admin || (teamFor() && leaderCapable()));   // a leader with both views gets the two-way switch
+      $$('#view-switch [data-view]').forEach(b => { b.classList.toggle('on', b.dataset.view === viewMode); if (b.dataset.view === 'lead') b.hidden = !admin; });
+      const note = $('#view-switch .vs-note'); if (note) note.hidden = !admin;
+    }
     const tabs = $('#tabs'), ltabs = $('#leader-tabs');
     if (tabs) tabs.hidden = leader; if (ltabs) ltabs.hidden = !leader;
     $$('.panel').forEach(pn => pn.classList.toggle('active', leader ? pn.id === 'p-lead-' + (state.leaderTab || 'time') : pn.id === 'p-' + state.tab));
   }
   function setupViewSwitch() {
     $$('#view-switch [data-view]').forEach(b => b.onclick = () => {
-      if (!staffAccessOk()) return;
+      if (!staffAccessOk()) {   // a leader: team view or My projects, never Leadership
+        if (b.dataset.view !== 'leader' && b.dataset.view !== 'team') return;
+        if (b.dataset.view === 'team' && !teamFor()) return;
+        viewMode = b.dataset.view;
+        try { localStorage.setItem(LEADER_VIEW_KEY, viewMode); } catch (e) {}
+        applyView(); renderAll(); return;
+      }
       viewMode = (b.dataset.view === 'leader' || b.dataset.view === 'team') ? b.dataset.view : 'lead';
       try { localStorage.setItem(VIEW_KEY, viewMode); } catch (e) {}
       applyView(); renderAll();
@@ -225,6 +268,9 @@
   function setTab(name) {
     const t = document.querySelector(`#tabs .tab[data-tab="${name}"]`);
     if (!t) return;
+    // Data Sources and Mapping are the admin plumbing: the team view hides their
+    // tabs, and a link inside a panel must not open them either.
+    if (viewMode === 'team' && /^(sources|mapping)$/.test(name)) { UFC_UI.toast('Data Sources and Mapping are kept by the admins. For your own projects\' Clockify mapping, switch to My projects.'); return; }
     state.tab = name;
     $$('#tabs .tab').forEach(x => x.classList.toggle('active', x === t));
     $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'p-' + name));
@@ -1631,7 +1677,7 @@
   function allocFeeChoices() {
     let list = STORE.listProjects().filter(p => !(STORE.isChangeOrder && STORE.isChangeOrder(p)) && !(STORE.isDeadPursuit && STORE.isDeadPursuit(p)) && (p.project || {}).name);
     if (viewMode === 'leader' && LEADER()) { const ids = LEADER().scope().feeIds; list = list.filter(p => ids.has(p.id)); }
-    if (viewMode === 'team') { const ids = new Set(S.viewProjects() || []); list = list.filter(p => ids.has(String(p.id))); }
+    if (viewMode === 'team') { const ids = new Set(S.viewProjects() || []); list = list.filter(p => ids.has(String(p.id)) && (adminHere() || STORE.userOwnsProject(p, STORE.getCurrentUser()))); }
     const out = list.map(p => ({ id: p.id, p, name: p.project.name, client: p.project.client || '', label: (p.project.client ? p.project.client + ' — ' : '') + p.project.name }));
     // Two fee records with the same client and name (it happens): tell them
     // apart in the list by project number or status, so a pick is unambiguous.
@@ -1652,9 +1698,7 @@
     // Leaders stay inside their own projects. An admin may edit any
     // allocation from either view — the real sign-in decides, not the
     // leader being impersonated.
-    const realU = (STORE.getRealIdentity && STORE.getRealIdentity()) || {};
-    const adminHere = (STORE.isAdmin && STORE.isAdmin()) || (realU.username && STORE.adminEmails && STORE.adminEmails().includes(String(realU.username).toLowerCase()));
-    if (viewMode === 'leader' && LEADER() && !adminHere) {
+    if (viewMode === 'leader' && LEADER() && !adminHere()) {
       const sc = LEADER().scope();
       if (!LEADER().allowedProject(sc, project)) { UFC_UI.toast('That is not one of your projects — pick one of yours from the list.'); return; }
       if (state.editingAlloc) { const cur = S.listAllocations().find(x => x.id === state.editingAlloc); if (cur && !(cur.feeId && sc.feeIds.has(cur.feeId))) { UFC_UI.toast('That allocation is on another leader\'s project.'); return; } }
@@ -1673,7 +1717,8 @@
       start: $('#am-start').value || null, end: $('#am-end').value || null,
       pct: +$('#am-pct').value || 0, note: $('#am-note').value.trim(),
     }, target || {});
-    S.saveAllocation(rec);
+    try { S.saveAllocation(rec); }
+    catch (e) { if (e && e.writeGuard) { UFC_UI.toast(e.message); return; } throw e; }
     const wasEdit = !!state.editingAlloc;
     closeAllocModal(); renderAll();
     toast(wasEdit ? 'Allocation updated.' : 'Allocation added' + (fee ? ' on ' + fee.label + '.' : '.'));
@@ -3032,6 +3077,11 @@
 
   function init() {
     if (!resolveView()) { renderDenied(); return; }
+    if (S.setWriteGuard) S.setWriteGuard(leaderWriteGuard);
+    // A refused write from any row button surfaces as a toast, not a silent console error.
+    const onRefused = (err, ev) => { if (err && err.writeGuard) { try { UFC_UI.toast(err.message); } catch (e2) {} if (ev && ev.preventDefault) ev.preventDefault(); } };
+    window.addEventListener('error', (ev) => onRefused(ev.error, ev));
+    window.addEventListener('unhandledrejection', (ev) => onRefused(ev.reason, ev));
     window.__UFC_STAFF_HOOKS__ = { months, openAllocModal, renderAll, setLeaderTab, setTab, state, viewMode: () => viewMode, teamFor, hrsMode, allocU, personHrs };
     wireMatrixImport();
     wireStaffSync().then(() => {
