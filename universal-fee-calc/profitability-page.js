@@ -207,9 +207,17 @@
       if (nameEl) nameEl.textContent = (cur && cur.name) || '(unrecognized)';
       return;
     }
-    const users = STORE.listUsers ? STORE.listUsers() : [];
-    sel.innerHTML = users.map(u => '<option value="' + esc(u.username) + '"' + (cur && cur.username === u.username ? ' selected' : '') + '>' + esc(u.name || u.username) + '</option>').join('');
-    sel.onchange = () => { STORE.impersonate(sel.value); window.location.reload(); };
+    /* The store's real calls, as Staffing uses them. This used to call
+       STORE.listUsers / STORE.impersonate, which do not exist — the list was
+       empty and picking from it threw. */
+    if (label) label.textContent = 'Viewing as';
+    const roster = STORE.impersonationRoster(); const imp = STORE.getImpersonation();
+    sel.innerHTML = ['<option value="__me__">Me — admin · all</option>'].concat(roster.map(r => '<option value="' + esc(r.username) + '">' + esc(r.name) + ' · ' + esc(r.role) + '</option>')).join('');
+    sel.value = imp || '__me__'; if (sel.selectedIndex < 0) sel.value = '__me__';
+    sel.onchange = () => {
+      if (sel.value === '__me__') STORE.clearImpersonation(); else STORE.setImpersonation(sel.value);
+      window.location.reload();   // the page re-decides access and redraws as that person sees it
+    };
   }
 
   function renderDenied() {
@@ -217,6 +225,15 @@
       + '<div class="empty" style="padding:70px 40px"><div style="font-family:var(--font-display);font-weight:800;font-size:20px;color:var(--sav-navy);margin-bottom:10px">This tool is limited to staffing leadership.</div>'
       + '<div style="max-width:460px;margin:0 auto;line-height:1.6">If you need profitability information, contact Sarah Abdin.</div>'
       + '<div style="margin-top:22px"><a href="Fee Generator.html" class="btn" style="text-decoration:none">System home</a></div></div>';
+    // A superuser previewing someone who cannot open this page needs a way back.
+    try {
+      if (STORE.canImpersonate() && STORE.getImpersonation()) {
+        const b = document.createElement('button'); b.className = 'btn'; b.id = 'stop-preview'; b.style.marginLeft = '10px';
+        b.textContent = 'Stop previewing';
+        b.onclick = () => { STORE.clearImpersonation(); window.location.reload(); };
+        const home = document.querySelector('.wrap .empty a.btn'); if (home) home.parentNode.appendChild(b);
+      }
+    } catch (e) {}
   }
 
   function setStoreNote() {
