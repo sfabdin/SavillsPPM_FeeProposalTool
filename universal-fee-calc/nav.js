@@ -248,6 +248,7 @@
       } catch (e) {}
     }
     if (window.ufcReady && window.ufcReady.then) window.ufcReady.then(applyRole); else applyRole();
+    if (window.ufcReady && window.ufcReady.then) window.ufcReady.then(applyGates); else applyGates();
 
     /* Maintenance banner — shown on every page while a superuser is doing a
        bulk scrub, so nobody wonders why their save was refused. Re-checked
@@ -276,6 +277,36 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) paintMaintenance(); });
     document.addEventListener('ufc:remote-updated', paintMaintenance);
   }
+
+  /* Page controls that only some people may use carry data-gate and start
+     hidden (style="display:none") so they never flash for the wrong person:
+       data-gate="seesall"  — the sees-all-projects list (leadership)
+       data-gate="admin"    — anyone with the admin tools, or a grant for the
+                              page the control links to (store.canUseTool)
+     Revealed here once identity is known. A page whose identity can change
+     without a reload (Projects Index "Viewing as") calls UFC_Nav.applyGates()
+     again after the switch, so a preview shows exactly what that person sees. */
+  function applyGates() {
+    try {
+      const S = window.UFC_Store; if (!S || !S.getCurrentUser) return;
+      const u = S.getCurrentUser();
+      let seesAll = false, admin = false;
+      try { seesAll = !!(S.seesAllProjects && S.seesAllProjects(u)); } catch (e) {}
+      try { admin = !!(S.isAdmin && S.isAdmin(u)); } catch (e) {}
+      document.querySelectorAll('[data-gate]').forEach(el => {
+        const g = el.getAttribute('data-gate');
+        let ok = false;
+        if (g === 'seesall') ok = seesAll;
+        else if (g === 'admin') {
+          ok = admin;
+          const href = el.getAttribute('href');
+          if (!ok && href && S.canUseTool) { try { ok = S.canUseTool(decodeURIComponent(href), u); } catch (e) {} }
+        }
+        el.style.display = ok ? '' : 'none';
+      });
+    } catch (e) {}
+  }
+  window.UFC_Nav = Object.assign(window.UFC_Nav || {}, { applyGates });
 
   if (document.body) build(); else document.addEventListener('DOMContentLoaded', build);
 })();

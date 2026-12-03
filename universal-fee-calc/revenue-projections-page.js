@@ -276,7 +276,7 @@
       const sep = (i + 1 < cols.length && cols[i + 1].y !== c.y) ? ' year-sep' : '';
       const today = c.key === _ck ? ' today' : '';
       const lk = isLocked(c);
-      html += `<th class="sortable ${(sep + today).trim()}${SORT.key === 'm:' + c.key ? ' sorted' : ''}${lk ? ' locked' : ''}" data-sort="m:${c.key}" title="${lk ? 'Locked by Finance in Revenue Reconciliation — a change here is flagged there. ' : ''}Sort by ${MONTHS[c.m - 1]} ${c.y}">${c.key === _ck ? '<span class="today-tag">CURRENT</span>' : ''}${lk ? '<span class="lock-tag" aria-label="locked">🔒</span>' : ''}${MONTHS[c.m - 1]}${sortInd('m:' + c.key)}</th>`;
+      html += `<th class="sortable ${(sep + today).trim()}${SORT.key === 'm:' + c.key ? ' sorted' : ''}${lk ? ' locked' : ''}" data-sort="m:${c.key}" title="${lk ? 'Locked by Finance in Financial Tracking — a change here is flagged there. ' : ''}Sort by ${MONTHS[c.m - 1]} ${c.y}">${c.key === _ck ? '<span class="today-tag">CURRENT</span>' : ''}${lk ? '<span class="lock-tag" aria-label="locked">🔒</span>' : ''}${MONTHS[c.m - 1]}${sortInd('m:' + c.key)}</th>`;
     });
     html += '</tr></thead><tbody>';
 
@@ -530,7 +530,7 @@
         const orig = td.dataset.orig != null ? td.dataset.orig : raw;
         // Unchanged → do nothing. No write, no save, no red flag.
         if (raw === orig) return;
-        try { const [ly, lm] = key.split('-').map(Number); const meta = STORE.reconMonth && STORE.reconMonth(ly, lm); if (meta && meta.lockedAt) UFC_UI.toast(MONTHS[lm - 1] + ' ' + ly + ' is locked by Finance — this change will be flagged in red on Revenue Reconciliation.'); } catch (e) {}
+        try { const [ly, lm] = key.split('-').map(Number); const meta = STORE.reconMonth && STORE.reconMonth(ly, lm); if (meta && meta.lockedAt) UFC_UI.toast(MONTHS[lm - 1] + ' ' + ly + ' is locked by Finance — this change will be flagged in red on Financial Tracking.'); } catch (e) {}
         rec.monthlyOverrides = rec.monthlyOverrides || {};
         if (raw === '') { delete rec.monthlyOverrides[key]; }   // cleared = revert to computed
         else { const n = parseFloat(raw); if (!isNaN(n)) rec.monthlyOverrides[key] = n; else return; }
@@ -552,7 +552,17 @@
   }
 
   /* ---------- Flash report: snapshots + Excel export ---------- */
+  /* The flash is leadership's firm-wide month-end picture. Snapshots are
+     shared (Box keeps the newest per label), so a leader capturing "#1 FLASH"
+     from their own scoped book would replace the firm-wide one, and an export
+     would list every project in someone else's snapshot. The panel stays
+     hidden (fail closed) unless the viewer sees every project. */
+  function flashAllowed() {
+    try { return !!(STORE.seesAllProjects && STORE.seesAllProjects(STORE.getCurrentUser())); } catch (e) { return false; }
+  }
   function initFlash() {
+    if (!flashAllowed()) return;
+    $('#flash-bar').style.display = '';
     const now = new Date();
     const ysel = $('#flash-year'), msel = $('#flash-month');
     const yNow = now.getFullYear();
@@ -590,6 +600,7 @@
       : '<span class="snap-none">no snapshots captured yet</span>';
   }
   function captureFlash() {
+    if (!flashAllowed()) return;
     const { year, month } = flashPeriod();
     const label = $('#flash-label').value;
     const projects = STORE.visibleProjects(STORE.listProjects().filter(p => !STORE.isChangeOrder(p)));
@@ -607,6 +618,7 @@
     alert(`Captured "${label}" snapshot for ${monthLabel(year, month)}.`);
   }
   async function exportFlash() {
+    if (!flashAllowed()) return;
     await window.UFC_Vendor.excel();
     if (typeof ExcelJS === 'undefined') { alert('Excel library not loaded.'); return; }
     const { year, month } = flashPeriod();
@@ -617,7 +629,9 @@
     const live = {};
     projects.forEach(p => { const pj = p.project || {}; live[p.id] = { projId: pj.projectId365 || '', name: pj.name || 'Untitled', client: pj.client || '', rating: STORE.ratingFor(p), amount: monthRevenueFor(p, year, month) }; });
     const ids = new Set(Object.keys(live));
-    labels.forEach(l => { if (snaps[l]) Object.keys(snaps[l].rows).forEach(id => ids.add(id)); });
+    // Only projects this viewer may see: a snapshot holds the whole book.
+    const canSee = new Set(projects.map(p => p.id));
+    labels.forEach(l => { if (snaps[l]) Object.keys(snaps[l].rows).forEach(id => { if (flashAllowed() || canSee.has(id)) ids.add(id); }); });
 
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet(`${monthLabel(year, month)} Flash`);

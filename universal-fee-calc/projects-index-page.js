@@ -180,14 +180,20 @@
     const cur = STORE.getCurrentUser();
     const roleEl = $('#id-role'), noteEl = $('#id-note');
     const previewing = !!cur.impersonating;
-    if (cur.role === 'admin') {
+    // Header controls (Export DB, Import JSON, Ingest) follow whoever is
+    // being shown, so a preview matches what that person really gets.
+    try { window.UFC_Nav && window.UFC_Nav.applyGates && window.UFC_Nav.applyGates(); } catch (e) {}
+    // "Sees all" only for the sees-all list: a tool admin has the admin
+    // pages but a member-scoped project list, and was told otherwise.
+    const seesAll = !!(STORE.seesAllProjects && STORE.seesAllProjects(cur));
+    if (cur.role === 'admin' && seesAll) {
       roleEl.textContent = 'Admin · sees all';
       roleEl.className = 'id-role admin';
       noteEl.innerHTML = previewing
         ? `<strong>Previewing</strong> ${esc(cur.name)} (admin). <a href="#" id="id-exit" style="color:#fff;">← back to me</a>`
         : `Full portfolio visibility. Use <strong>Viewing as</strong> to preview a restricted view.`;
     } else {
-      roleEl.textContent = 'Member · own projects';
+      roleEl.textContent = cur.role === 'admin' ? 'Admin tools · own projects' : 'Member · own projects';
       roleEl.className = 'id-role member';
       noteEl.innerHTML = previewing
         ? `<strong>Previewing</strong> ${esc(cur.name || 'this person')} — only their projects show. <a href="#" id="id-exit" style="color:#fff;">← back to me</a>`
@@ -309,17 +315,19 @@
     const hint = $('#cr-hint'), body = $('#cr-body');
     if (!rows.length) { if (hint) hint.textContent = ''; if (body) body.innerHTML = ''; return; }
     if (hint) hint.textContent = `${rows.length} client${rows.length === 1 ? '' : 's'}`;
+    // Change orders are retired (added scope is its own project). Their two
+    // columns only appear while some visible client still carries an old one.
+    const anyCo = rows.some(r => r.coCount);
     body.innerHTML = `<table class="cr-table">
-      <thead><tr><th>Client</th><th class="num">Projects</th><th class="num">Original</th><th class="num">Change orders</th><th class="num">Revised contract</th></tr></thead>
+      <thead><tr><th>Client</th><th class="num">Projects</th><th class="num">${anyCo ? 'Original' : 'Contract value'}</th>${anyCo ? '<th class="num">Change orders</th><th class="num">Revised contract</th>' : ''}</tr></thead>
       <tbody>${rows.map(r => {
         const coDelta = r.revised - r.baseline;
         const coTxt = r.coCount ? `<span class="cr-co">${coDelta >= 0 ? '+' : '−'}${fmtMoneyFull(Math.abs(coDelta))} · ${r.coCount}</span>` : '—';
         return `<tr>
           <td class="cr-client">${esc(r.client)}</td>
           <td class="num">${r.projects}</td>
-          <td class="num">${fmtMoneyFull(r.baseline)}</td>
-          <td class="num">${coTxt}</td>
-          <td class="num"><strong>${fmtMoneyFull(r.revised)}</strong></td>
+          <td class="num">${anyCo ? fmtMoneyFull(r.baseline) : `<strong>${fmtMoneyFull(r.revised)}</strong>`}</td>
+          ${anyCo ? `<td class="num">${coTxt}</td><td class="num"><strong>${fmtMoneyFull(r.revised)}</strong></td>` : ''}
         </tr>`;
       }).join('')}</tbody>
     </table>`;
@@ -408,7 +416,7 @@
           <p>Start by creating a new proposal in the calculator, or importing a JSON backup of an existing database.</p>
           <div class="actions">
             <button class="btn btn-primary" onclick="document.getElementById('new-btn').click()">+ Create first project</button>
-            <button class="btn btn-ghost" onclick="document.getElementById('import-btn').click()">Import JSON</button>
+            ${(STORE.seesAllProjects && STORE.seesAllProjects(STORE.getCurrentUser())) ? `<button class="btn btn-ghost" onclick="document.getElementById('import-btn').click()">Import JSON</button>` : ''}
           </div>
         </div>`;
       return;
@@ -649,7 +657,11 @@
   $('#new-btn')?.addEventListener('click', () => {
     window.location.href = 'Universal Fee Calculator.html';
   });
+  const seesAllNow = () => { try { return !!STORE.seesAllProjects(STORE.getCurrentUser()); } catch (e) { return false; } };
   $('#export-btn')?.addEventListener('click', () => {
+    // The dump is the WHOLE book, past the access wall: leadership only.
+    // Everyone else has "Export this view", which respects the wall.
+    if (!seesAllNow()) return;
     const json = STORE.exportDb();
     const date = new Date().toISOString().slice(0, 10);
     STORE.downloadJson(`savills-ppm-fee-db-${date}.json`, json);
@@ -774,7 +786,7 @@
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
   }
 
-  $('#import-btn')?.addEventListener('click', () => $('#import-input').click());
+  $('#import-btn')?.addEventListener('click', () => { if (seesAllNow()) $('#import-input').click(); });
   $('#import-input')?.addEventListener('change', (e) => {
     const file = e.target.files[0];
     if (!file) return;

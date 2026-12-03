@@ -331,7 +331,7 @@
   function cvFillPeople() {
     const STORE = window.UFC_Store;
     const leaders = (STORE.REVENUE_LEADERS || []).slice();
-    const opts = leaders.map(l => `<option value="${l.id || l}">${(l.name || l)}</option>`).join('');
+    const opts = leaders.map(l => `<option value="${l.id || l}">${(l.displayName || l.name || l)}</option>`).join('');
     [['#cv-lead', CV_DEFAULT_LEAD], ['#cv-owner', CV_DEFAULT_OWNER]].forEach(([sel, def]) => {
       const el = $(sel); if (!el || el.options.length) return;
       el.innerHTML = opts; if ([...el.options].some(o => o.value === def)) el.value = def;
