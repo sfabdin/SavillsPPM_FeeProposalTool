@@ -2271,6 +2271,8 @@
         + unShown.map(u => `<tr><td class="pname">${nmX(u.person.id)}${esc(u.person.name)}<div class="vmini">${esc(u.person.title || '')}</div></td><td colspan="5" style="color:var(--sav-steel);font-size:12px">${esc(u.reason)} — <a href="#" data-goto-tab="mapping">fix in Mapping →</a>${twinNote(u.person.id)}</td></tr>`).join('');
       const leftN = (comp.left || []).filter(p => !q2 || p.name.toLowerCase().includes(q2)).length;
       if (leftN) sBody += `<tr><td colspan="6" style="font-size:12px;color:var(--sav-steel);padding:8px 0">${leftN} ${leftN === 1 ? 'person' : 'people'} marked as left the firm ${leftN === 1 ? 'is' : 'are'} not listed — <a href="#" data-goto-tab="mapping">see or undo in Mapping →</a></td></tr>`;
+      const ph = (comp.placeholders || []).filter(p => !q2 || p.name.toLowerCase().includes(q2));
+      if (ph.length) sBody += `<tr><td colspan="6" style="font-size:12px;color:var(--sav-steel);padding:8px 0">${ph.length} open ${ph.length === 1 ? 'role or placeholder is' : 'roles and placeholders are'} not listed — they are unstaffed need on projects, not people to chase: ${ph.map(p => `${esc(p.name)}${canTidy ? ` <a href="#" data-nm-person="${esc(p.id)}" title="This is a real person — list them again">↺</a>` : ''}`).join(' · ')}</td></tr>`;
       bodyHtml = `<div class="hm-wrap"><table class="dt"><thead><tr>
           <th style="width:24%">Person</th><th>Trend · ${ms.length} month${ms.length === 1 ? '' : 's'}</th>
           <th class="num">Logged</th><th class="num">Their bar</th><th class="num">Missing</th><th class="num">Avg lag</th>
@@ -2349,6 +2351,12 @@
      the fuller name). Both save to the shared staffing file, so the row is
      gone for every admin, not only in this browser. */
   function wireNotMeasured() {
+    $$('#p-compliance [data-nm-person]').forEach(a => a.onclick = (e) => {
+      e.preventDefault();
+      const p = S.setPersonPlaceholder(a.dataset.nmPerson, false);
+      toast(`${(p && p.name) || 'They'} will be listed as a person again.`, 'ok');
+      renderCompliance();
+    });
     const closePanels = () => $$('#p-compliance tr.nm-panel').forEach(x => x.parentNode.removeChild(x));
     $$('#p-compliance [data-nm-x]').forEach(b => b.onclick = (e) => {
       e.preventDefault();
@@ -2363,7 +2371,7 @@
       Object.keys(db.actuals || {}).forEach(k => { const [id, , ym] = k.split('|'); if (id === pid && (!lastYm || ym > lastYm)) lastYm = ym; });
       const defLeft = person.leftYm || lastYm || S.ymAdd(S.currentYM(), -1);
       const twins = S.likelyDuplicates(pid), twinIds = new Set(twins.map(t => t.id));
-      const others = S.listPeople().filter(p => p.id !== pid && !twinIds.has(p.id) && !p.isPool);
+      const others = S.listPeople().filter(p => p.id !== pid && !twinIds.has(p.id) && !S.isPlaceholderPerson(p));
       const opt = (p) => `<option value="${esc(p.id)}">${esc(p.name)}${p.title ? ' — ' + esc(p.title) : ''}</option>`;
       const sel = `<select data-nm-into style="max-width:260px"><option value="">Pick who…</option>${twins.length ? `<optgroup label="Looks like">${twins.map(opt).join('')}</optgroup><optgroup label="Everyone else">` : ''}${others.map(opt).join('')}${twins.length ? '</optgroup>' : ''}</select>`;
       const panel = document.createElement('tr');
@@ -2373,6 +2381,7 @@
         <div style="display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;font-size:12.5px">
           <span>they left the firm — last month <input type="month" data-nm-leftym value="${esc(defLeft)}" style="font:inherit;font-size:12px"> <button type="button" class="btn btn-secondary" data-nm-left>Mark as left</button></span>
           <span>or they are the same person as ${sel} <button type="button" class="btn btn-secondary" data-nm-merge ${twins.length ? '' : 'disabled'}>Merge</button></span>
+          <span>or it is not a person — <button type="button" class="btn btn-secondary" data-nm-open>Open role / placeholder</button></span>
           <a href="#" data-nm-cancel>Cancel</a>
         </div>
         <div class="vmini" style="margin-top:6px">Marking as left also takes them off the chase list and the nudges; undo it in Mapping. Merging moves their hours, allocations and Clockify mapping onto one record, keeps the fuller name, and cannot be undone.</div>
@@ -2382,6 +2391,11 @@
       if (twins.length) into.value = twins[0].id;
       into.onchange = () => { mergeBtn.disabled = !into.value; };
       panel.querySelector('[data-nm-cancel]').onclick = (ev) => { ev.preventDefault(); closePanels(); };
+      panel.querySelector('[data-nm-open]').onclick = () => {
+        S.setPersonPlaceholder(pid, true);
+        toast(`${person.name} is an open role — off this list and the nudges; its allocations still show as need.`, 'ok');
+        renderCompliance();
+      };
       panel.querySelector('[data-nm-left]').onclick = () => {
         const ym = panel.querySelector('[data-nm-leftym]').value;
         if (!/^\d{4}-\d{2}$/.test(ym)) { toast('Pick the last month they were here.'); return; }

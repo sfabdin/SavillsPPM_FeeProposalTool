@@ -2275,6 +2275,25 @@
       return comp.left.some(p => p.id === 'stp_hw') || 'not counted in left[]';
     });
 
+    test('Staffing · compliance', 'open roles and placeholders are need on a project, not people to chase', () => {
+      cleanStaff();
+      ['OPEN ROLE', 'OPEN ROLE - COST MANAGEMENT', 'Pooled', 'TBD - APM', 'TBD - Program Mgr', 'Fixture Relocation Group', 'Tobias Fixture', 'Tbdson Fixture'].forEach((n, i) => ST.savePerson({ id: 'stp_ph' + i, name: n, title: '', capacityPct: 100 }));
+      const run = () => ST.complianceRows(['2026-08'], { now: '2026-09-03T12:00:00Z' });
+      let comp = run();
+      const listed = comp.untracked.map(u => u.person.name).sort();
+      if (JSON.stringify(listed) !== JSON.stringify(['Fixture Relocation Group', 'Tbdson Fixture', 'Tobias Fixture'])) return 'listed: ' + JSON.stringify(listed);
+      if (comp.placeholders.length !== 5) return 'placeholders: ' + comp.placeholders.map(p => p.name);
+      ST.setPersonPlaceholder('stp_ph5', true);
+      comp = run();
+      if (comp.untracked.some(u => u.person.id === 'stp_ph5')) return 'marked by hand but still listed';
+      ST.setPersonPlaceholder('stp_ph0', false);
+      comp = run();
+      if (!comp.untracked.some(u => u.person.id === 'stp_ph0')) return 'a name the page says is a person should be listed again';
+      ST.savePerson({ id: 'stp_ph9', name: 'Opal Fixture', title: '', capacityPct: 100 });
+      if (ST.likelyDuplicates('stp_ph1').length) return 'an open role offered as a twin';
+      return true;
+    });
+
     test('Staffing · compliance', 'a short-name twin is spotted and merging keeps the fuller name', () => {
       cleanStaff();
       ST.savePerson({ id: 'stp_k1', name: 'Kyra', title: '', capacityPct: 100 });

@@ -36,6 +36,19 @@
       .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'x';
   }
   function isNewHireName(n) { return /\[new hire\]/i.test(n || ''); }
+  /* OPEN ROLES ARE NOT PEOPLE. A roster record named "OPEN ROLE - Cost
+     Management", "TBD - APM" or "Pooled" is an unstaffed allocation: a need
+     on a project, waiting for a name. It keeps working as demand everywhere
+     allocations are read, but nobody chases it for Clockify hours, and it is
+     never offered as someone to merge into. The name decides unless someone
+     said otherwise on the page (isPlaceholder true or false wins). */
+  const PLACEHOLDER_NAME = /^\s*(open\s*role|open\s*position|tbd|tbc|to be (determined|confirmed|hired|named)|vacan(t|cy)|unassigned|unstaffed|unnamed|placeholder)\b|\bpool(ed)?\b/i;
+  function isPlaceholderPerson(p) {
+    if (!p) return false;
+    if (p.isPlaceholder === true || p.isPool) return true;
+    if (p.isPlaceholder === false) return false;
+    return PLACEHOLDER_NAME.test(p.name || '');
+  }
   function cleanName(n) { return String(n || '').replace(/\[new hire\]/ig, '').trim().replace(/\s+/g, ' '); }
   /* Known name changes — old name (normalized) → current name. Applied at seed,
      re-import, and match time so both names resolve to ONE person. */
@@ -366,7 +379,7 @@
   const PERSON_FIELDS = [
     ['name', 'Name'], ['title', 'Title'], ['homeTeam', 'Home team'],
     ['capacityPct', 'Capacity %'], ['nonBillable', 'Non-billable'], ['active', 'Active'], ['leftYm', 'Left'], ['joinedYm', 'Joined'],
-    ['serviceLine', 'Group'],
+    ['serviceLine', 'Group'], ['isPlaceholder', 'Open role / placeholder'],
   ];
   /** Field-level changes in the shape the Change Log already renders, so a
       staffing edit reads the same way a fee edit does with no extra code. */
@@ -445,7 +458,7 @@
       person confirms it, mergePeople does it. */
   function likelyDuplicates(personId) {
     const db = readDb(), me = db.people[personId];
-    if (!me || !me.name) return [];
+    if (!me || !me.name || isPlaceholderPerson(me)) return [];
     const toks = (n) => cleanName(flipComma(n)).toLowerCase().replace(/[^a-z\s-]/g, '').replace(/-/g, '').split(/\s+/).filter(Boolean);
     const squeeze = (t) => t.join('');
     const a = toks(me.name);
@@ -465,7 +478,7 @@
     const hours = {};
     Object.entries(db.actuals || {}).forEach(([k, h]) => { const id = k.split('|')[0]; hours[id] = (hours[id] || 0) + h; });
     return Object.values(db.people)
-      .filter(p => p.id !== personId && p.name && !p.isPool && looksAlike(toks(p.name)))
+      .filter(p => p.id !== personId && p.name && !isPlaceholderPerson(p) && looksAlike(toks(p.name)))
       .sort((x, y) => (hours[y.id] || 0) - (hours[x.id] || 0) || nameQuality(y.name) - nameQuality(x.name));
   }
   /** Which of two names for one person to keep: a full "First Last" over a
@@ -504,6 +517,12 @@
     const patch = { id: personId, leftYm: clean };
     if (clean) patch.active = false; else if (person.active === false) patch.active = true;
     return savePerson(patch);
+  }
+  /** Mark a roster record as an open role / placeholder (true), as a real
+      person after all (false), or back to "the name decides" (null). */
+  function setPersonPlaceholder(personId, flag) {
+    if (!getPerson(personId)) return null;
+    return savePerson({ id: personId, isPlaceholder: flag === true ? true : flag === false ? false : null });
   }
   function hasLeftBy(person, ym) { return !!(person && person.leftYm && ym > person.leftYm); }
   /** JOINERS — the month someone started (YYYY-MM), set on the Mapping tab
@@ -2156,7 +2175,7 @@
         • people with no hours on record at all can't be measured → they
           come back in `untracked`, not as a 0% row
       opts.clockifyUsers (optional) sharpens the untracked reason text.
-      Returns { months, rows, untracked, left, prorata, nowYm }. */
+      Returns { months, rows, untracked, left, placeholders, prorata, nowYm }. */
   /* How much of the CURRENT month can fairly be expected so far.
      People log in arrears — end of day, end of week — so the month is judged
      by working days elapsed (Mon–Fri, before today) minus a grace of one
@@ -2200,9 +2219,10 @@
       return namesMatch(person.name, u.name) && !userExcluded(u.name, person.id);
     });
 
-    const rows = [], untracked = [], left = [];
+    const rows = [], untracked = [], left = [], placeholders = [];
     listPeople().forEach(person => {
       if (!inView(person)) return;
+      if (isPlaceholderPerson(person)) { placeholders.push(person); return; }   // an open role is need on a project, not someone to chase
       const logged = perPM[person.id] || {};
       if (person.isNewHire && !Object.keys(logged).length) return;   // a placeholder with no hours yet; one with hours has started
       // A start month set by hand wins; otherwise the first month with hours.
@@ -2261,7 +2281,7 @@
       });
     });
     rows.sort((a, b) => b.behindHrs - a.behindHrs || a.lastPct - b.lastPct);
-    return { months: ms, rows, untracked, left, prorata, nowYm, expect };
+    return { months: ms, rows, untracked, left, placeholders, prorata, nowYm, expect };
   }
 
   /* ---------- "behind": more than one month of their own hours missing ----------
@@ -2654,7 +2674,7 @@
   function personEmail(person) {
     if (!person) return { email: '', source: 'none' };
     if (person.email && /@/.test(person.email)) return { email: String(person.email).toLowerCase(), source: 'roster' };
-    if (person.isPool || isNewHireName(person.name)) return { email: '', source: 'none' };
+    if (isPlaceholderPerson(person) || isNewHireName(person.name)) return { email: '', source: 'none' };
     // the fee tool's own directory knows its leaders' logins (Brianna King is bsheppardking@, not bking@)
     try { const S2 = window.UFC_Store; const L = (S2 && S2.REVENUE_LEADERS) || []; const hit = L.find(l => l.username && /@/.test(l.username) && (namesMatch(person.name, l.displayName || '') || (l.aliases || []).some(a => !/@/.test(a) && namesMatch(person.name, a)))); if (hit) return { email: String(hit.username).toLowerCase(), source: 'directory' }; } catch (e) {}
     const parts = cleanName(flipComma(person.name)).toLowerCase().replace(/[^a-z\s'-]/g, '').split(/\s+/).filter(Boolean);
@@ -3610,7 +3630,7 @@
     // the fee-keyed model
     INTERNAL_LINES, INTERNAL_ORDER, allocKey, keyParts, describeKey, keyForRef, labelIndex, planProjects, projectRefToTarget, resolveClockify, actualsIndex, clockifyNamesFor, unmappedClockify, clockifyProjectRows, legacyProjects, retargetLegacy, placeName, splitShares, sfHit, resolveLegacyName, pickFeeId, migrateToFeeKeys, ensureModel,
     mappingFlags, flagMapping, clearMappingFlag, unclaimedClockifyProjects, claimClockifyForFee, applyMappingSeeds, MAPPING_SEEDS, mergePeople, surnameSimilarity, applyCleanupSeed, applyCleanupSeeds, CLEANUP_SEEDS,
-    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
+    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, setPersonPlaceholder, isPlaceholderPerson, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
     allocationsForFeeProject, shiftAllocationsForFeeProject, pendingContractShifts,
     // clockify
     analyzeClockify, commitClockify, clearActuals,
