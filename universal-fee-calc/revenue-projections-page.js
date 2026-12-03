@@ -13,7 +13,9 @@
   const $$ = (s) => Array.from(document.querySelectorAll(s));
 
   const fmtFull = (n) => (n < 0 ? '-' : '') + '$' + Math.round(Math.abs(n)).toLocaleString();
-  const fmtExact = (n) => (n < 0 ? '-' : '') + '$' + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // One formatter, made once: toLocaleString with options builds a new one on every call, and this runs for every cell.
+  const EXACT = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtExact = (n) => (n < 0 ? '-' : '') + '$' + EXACT.format(Math.abs(n));
   function fmtK(n) {
     if (!n) return '';
     const k = Math.abs(n) / 1000;

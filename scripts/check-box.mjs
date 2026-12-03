@@ -2,7 +2,7 @@
    BOX SYNC CHECK — the REAL box-adapter.js in Chromium against a
    faked Box network. The page smoke stubs the adapter out, so
    without this nothing in CI ever runs sign-in, boot or sync in a
-   browser. Three scenarios, each a way a save or an identity was
+   browser. Four scenarios, each a way a save or an identity was
    lost before December 2026:
 
      A  a save made before the background pull lands must pull,
@@ -10,6 +10,8 @@
      B  identity cannot be confirmed → the sign-in gate, and the
         previous person's cached identity is forgotten
      C  a token Box revoked early (401) is refreshed and retried
+     D  callers that ask for the folder listing at the same moment
+        share one Box call, and a failed call is never kept
 
      node scripts/check-box.mjs        (from the repo root)
    ============================================================ */
@@ -37,7 +39,7 @@ const CORS = { 'access-control-allow-origin': '*', 'access-control-expose-header
 let checks = 0, fails = 0;
 const ck = (name, ok, detail) => { checks++; if (!ok) { fails++; console.log('  FAIL ' + name + (detail ? '   [' + detail + ']' : '')); } else console.log('  ok   ' + name); };
 
-async function scenario({ identity, pullDelay = 0, act }) {
+async function scenario({ identity, pullDelay = 0, folder = null, act }) {
   const page = await browser.newPage(); const log = []; const errs = [];
   page.on('pageerror', e => errs.push(e.message));
   await page.addInitScript(({ localBook, rates }) => {
@@ -56,6 +58,7 @@ async function scenario({ identity, pullDelay = 0, act }) {
     if (isUpload) return r.fulfill({ headers: CORS, body: JSON.stringify({ entries: [{ id: '1', etag: 'e2' }] }) });
     if (isBook) { if (pullDelay) await new Promise(x => setTimeout(x, pullDelay)); return r.fulfill({ headers: { ...CORS, etag: '"e1"' }, body: JSON.stringify(remoteBook) }); }
     if (u.includes('/files/2269177726984/content')) return r.fulfill({ headers: CORS, body: JSON.stringify(rates) });
+    if (folder && /\/folders\/\d+\/items/.test(u)) { const done = await folder(r); if (done) return; }
     return r.fulfill({ headers: CORS, body: JSON.stringify({ entries: [], total_count: 0 }) });
   });
   await page.goto(`http://localhost:${port}/Projects%20Index.html`);
@@ -102,6 +105,33 @@ console.log('C · a token revoked early (401)');
   ck('identity was retried with the new token', log.some(l => /users\/me/.test(l.url) && l.auth === 'tok-new'));
   ck('the signed-in person is the real one', out.who === 'sabdin@savills.us', String(out.who));
   ck('the new token is kept', out.token === 'tok-new', String(out.token));
+}
+console.log('D · the shared folder listing');
+{
+  const mode = { fail: false };
+  const { out, log } = await scenario({ identity: me,
+    folder: async (r) => { await new Promise(x => setTimeout(x, 300)); if (mode.fail) { await r.fulfill({ status: 500, headers: CORS, body: 'boom' }); return true; } return false; },
+    act: async (page, log) => {
+      const lists = () => log.filter(l => /\/folders\/\d+\/items/.test(l.url)).length;
+      // the page lists folders on its own for a few seconds after load; wait until it has gone quiet
+      const quiet = async () => { for (let i = 0, last = -1; i < 20 && last !== lists(); i++) { last = lists(); await page.waitForTimeout(1200); } };
+      const T = () => page.evaluate(() => window.UFC_Box._test.forgetRoot());
+      await quiet(); await T(); let n = lists();
+      const same = await page.evaluate(async () => { const t = window.UFC_Box._test; const [a, b, c] = await Promise.all([t.rootItems(), t.rootItems(), t.rootItems()]); return a === b && b === c; });
+      const together = lists() - n;
+      await T(); n = lists();
+      await page.evaluate(async () => { const t = window.UFC_Box._test; await Promise.all([t.rootItems(), t.rootItems(true)]); });
+      const withFresh = lists() - n;
+      await T(); n = lists(); mode.fail = true;
+      const failed = await page.evaluate(async () => { const t = window.UFC_Box._test; const r = await Promise.allSettled([t.rootItems(), t.rootItems()]); return r.every(x => x.status === 'rejected'); });
+      const failCalls = lists() - n; mode.fail = false; n = lists();
+      const recovered = await page.evaluate(async () => { try { return Array.isArray(await window.UFC_Box._test.rootItems()); } catch (e) { return false; } });
+      return { same, together, withFresh, failed, failCalls, recovered, after: lists() - n };
+    } });
+  ck('three callers at once share one Box call', out.together === 1 && out.same, 'calls ' + out.together);
+  ck('a caller that wants a fresh listing gets its own', out.withFresh === 2, 'calls ' + out.withFresh);
+  ck('a failed listing fails for everyone waiting on it', out.failed && out.failCalls === 1, 'calls ' + out.failCalls);
+  ck('a failed listing is not kept: the next caller asks Box again and succeeds', out.recovered && out.after === 1, 'calls ' + out.after);
 }
 await browser.close(); srv.close();
 console.log(`\n${checks - fails}/${checks} Box sync checks passed`);

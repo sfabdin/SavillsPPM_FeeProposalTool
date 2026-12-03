@@ -3075,6 +3075,15 @@
     wireStaffSync().then(() => {
       buildWindowOptions();
       buildGroupOptions();
+      /* Land where the shell (staffing-shell.js) lands: the tab that was open
+         last time, else Allocations. Starting on Compare drew a whole tab that
+         was replaced a moment later, on every load. */
+      let first = 'allocations';
+      try { first = (JSON.parse(localStorage.getItem('ufc_staff_test_v1') || '{}') || {}).tab || first; } catch (e) {}
+      if (first !== state.tab && document.querySelector('#tabs .tab[data-tab="' + first + '"]')) {
+        state.tab = first;
+        $$('#tabs .tab').forEach(x => x.classList.toggle('active', x.dataset.tab === first));
+      }
       setupViewSwitch(); applyView();
     $('#month-hrs').value = S.monthHours();
     const gh = $('#gloss-hrs'); if (gh) gh.textContent = S.monthHours();

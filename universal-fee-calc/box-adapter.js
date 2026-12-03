@@ -480,12 +480,26 @@
     const j = await res.json(); return j.entries || [];
   }
   /** Everything directly in the shared folder (one call, cached a minute). */
+  /* Everything that starts at page load asks for this listing at once, before
+     the first answer is back, and each ask used to go to Box on its own (6 to
+     8 identical calls per page). Callers now share the request that is
+     already running. A caller that asks for a FRESH listing never joins an
+     older request, since it may be looking for a file it has just created.
+     A failed request is forgotten at once, so the next caller tries again. */
+  let _rootPending = null;
   async function rootItems(fresh) {
     if (!fresh && _rootItems && (Date.now() - _rootItemsAt) < 60000) return _rootItems;
-    _rootItems = await listFolder(BOX_CONFIG.folderId); _rootItemsAt = Date.now();
-    // Learn every subfolder from this listing, so later lookups need no extra call.
-    _rootItems.forEach(e => { if (e.type !== 'folder') return; Object.keys(BOX_LAYOUT).forEach(k => { if (String(e.name || '').toLowerCase() === BOX_LAYOUT[k].toLowerCase()) rememberSub(k, e.id); }); });
-    return _rootItems;
+    if (!fresh && _rootPending) return _rootPending;
+    const req = (async () => {
+      const items = await listFolder(BOX_CONFIG.folderId);
+      _rootItems = items; _rootItemsAt = Date.now();
+      // Learn every subfolder from this listing, so later lookups need no extra call.
+      items.forEach(e => { if (e.type !== 'folder') return; Object.keys(BOX_LAYOUT).forEach(k => { if (String(e.name || '').toLowerCase() === BOX_LAYOUT[k].toLowerCase()) rememberSub(k, e.id); }); });
+      return items;
+    })();
+    _rootPending = req;
+    try { return await req; }
+    finally { if (_rootPending === req) _rootPending = null; }
   }
   /** The folder a kind of file lives in: its subfolder when it exists, else the root. */
   async function folderFor(kind) {
@@ -823,7 +837,8 @@
   /* Test seam for tests.html — module state the push paths depend on, and a
      way to put it back so a test's retry timer never fires into the next test. */
   Box._test = {
-    schedulePush, boxFetch,
+    schedulePush, boxFetch, rootItems,
+    forgetRoot() { _rootItems = null; _rootItemsAt = 0; _rootPending = null; },
     pending: () => _pending,
     reset() { clearTimeout(_pushTimer); _pushTimer = null; _pending = null; _etag = null; },
   };

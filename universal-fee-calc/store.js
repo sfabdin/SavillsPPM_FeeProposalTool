@@ -2452,9 +2452,19 @@
   function monYearLabel(d) { return MON3[d.getMonth()] + ' ' + d.getFullYear(); }
 
   function isChangeOrder(p) { return !!(p && p.changeOrder && p.changeOrder.parentId); }
+  /* Walks the book once and sorts only the children it finds. It used to go
+     through listProjects(), which copies and date-sorts the WHOLE book, and
+     Projects Index calls this once per row, so the page slowed with the
+     square of the book. The order is the same as before: CO number, and for
+     two with the same number, most recently updated first. */
   function childChangeOrders(parentId) {
-    return listProjects().filter(p => isChangeOrder(p) && p.changeOrder.parentId === parentId)
-      .sort((a, b) => (a.changeOrder.coNumber || 0) - (b.changeOrder.coNumber || 0));
+    const all = readDb().projects, out = [];
+    for (const id in all) {
+      const p = all[id];
+      if (p && !p._deleted && isChangeOrder(p) && p.changeOrder.parentId === parentId) out.push(p);
+    }
+    return out.sort((a, b) => ((a.changeOrder.coNumber || 0) - (b.changeOrder.coNumber || 0))
+      || (b.updatedAt || '').localeCompare(a.updatedAt || ''));
   }
   function approvedChangeOrders(parentId) {
     return childChangeOrders(parentId).filter(co =>
