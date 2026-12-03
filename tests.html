@@ -3691,6 +3691,21 @@
       const b = S.clientBillOf(p, C);
       return sq(b.fee, 0, 'no staffed fee') && sq(b.pass, 62400.02, 'pass-through billed to the client') && sq(b.total, 62400.02, 'the row is the total billed') && sq(b.imported, true, 'still riding the import');
     });
+    test('Projects Index · total fee', 'a priced record whose only line is a pass-through ticked fee share shows the client bill once — the markup is not counted twice (JPMC 270P 2027)', () => {
+      const p = sw({ timeline: { startMonth: 1, startYear: 2027, endMonth: 12, endYear: 2027 },
+        passthrough: pt([{ id: 'a', label: 'Co-PM', cost: 292397, markupPct: 71.0005, mode: 'billed', feeShare: true }]),
+        source: { importedByMonth: { '2026-4': 6623.4 }, reconciled: true } });
+      const b = S.clientBillOf(p, C);
+      return sq(b.imported, false, 'reconciled: priced live') && sq(b.fee, 0, 'no staffed fee') && sq(b.pass, 500000.33, 'cost + markup billed through Savills') &&
+             sq(b.total, 500000.33, 'the row is what the client is billed, once') && sq(b.broker, 292397, 'the ticked line goes out as the fee share');
+    });
+    test('Projects Index · total fee', 'with roles and a vendor line the index fee and broker agree with the calculator snapshot', () => {
+      const p = base({ assumptions: { feeShare: { enabled: true, pct: 10, mode: 'offtop' } },
+        passthrough: { enabled: true, lines: [{ id: 'v', label: 'Movers', cost: 20000, markupPct: 10, mode: 'billed' }] } });
+      const f = fin(p), b = S.clientBillOf(p, C);
+      return eq(b.fee, f.net, 'index fee = calculator fee') === true && eq(b.broker, f.feeShare, 'index broker = calculator broker') === true &&
+             eq(b.total, f.clientBill, 'index total = calculator client bill');
+    });
     test('Projects Index · total fee', 'an imported fee plus a broker: on top is billed to the client, off the top is not', () => {
       const imp = { importedByMonth: { '2026-5': 10000 }, reconciled: false };
       const ontop = sw({ source: imp, assumptions: S.defaultAssumptions({ catalogBaseYear: 2024, feeShare: { enabled: true, pct: 10, mode: 'ontop' } }) });
