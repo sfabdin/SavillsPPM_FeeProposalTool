@@ -1672,6 +1672,55 @@
              sq(loop.length, 1, 'a reporting loop is cut') && sq(logged, 1, 'the pull is on the trail') &&
              sq(scope.people.join(), 'stp_jane,stp_omar,stp_lee', 'the team view\'s people are the org team') && sq(scope.projects.length, 0, 'and no fee projects until one is led or allocated');
     });
+    test('Maintenance mode', 'every writer a person can trigger is refused, a superuser is not, and nothing is written', () => {
+      const prevId = S.getRealIdentity && S.getRealIdentity();
+      const prevFee = localStorage.getItem('savills-ppm-fee-db:v1'), prevRev = localStorage.getItem('savills-ppm-revenue-db:v1');
+      const bad = []; const check = (ok, label) => { if (!ok) bad.push(label); };
+      const refused = (f) => { try { f(); return false; } catch (e) { return !!(e && e.code === 'MAINTENANCE'); } };
+      try {
+        S.setRealIdentity({ username: 'sabdin@savills.us', name: 'Test Admin' });
+        const MP = S.saveProject(base({ project: { name: 'Maintenance probe', client: 'Acme', status: 'active' } })).id;
+        S.setMaintenance(true, 'bulk scrub');
+        S.setRealIdentity({ username: 'esobel@savills.us', name: 'Emily Sobel' });
+        const bookBefore = localStorage.getItem('savills-ppm-fee-db:v1'), revBefore = localStorage.getItem('savills-ppm-revenue-db:v1');
+        const W = {
+          saveProject: () => S.saveProject(Object.assign({}, S.getProject(MP))),
+          deleteProject: () => S.deleteProject(MP),
+          saveVersion: () => S.saveVersion(MP, { note: 'x' }),
+          captureSnapshot: () => S.captureSnapshot(2026, 1, 'flash', [], () => 0),
+          restampFinancials: () => S.restampFinancials(MP),
+          createChangeOrder: () => S.createChangeOrder(MP),
+          detachChangeOrder: () => S.detachChangeOrder(MP),
+          commitReconcile: () => S.commitReconcile(MP, {}, {}),
+          recordAdjustment: () => S.recordAdjustment(MP, {}),
+          shiftSchedule: () => S.shiftSchedule(MP, 1),
+          clearStaffingShift: () => S.clearStaffingShift(MP),
+          recordSlip: () => S.recordSlip(MP, {}),
+          removeSlip: () => S.removeSlip(MP, 'x'),
+          reconcileSlip: () => S.reconcileSlip(MP, 'x'),
+          setReportYears: () => S.setReportYears([2026]),
+          setReconStatus: () => S.setReconStatus(2026, MP, 'fee', '2026-01', 'billed', {}),
+          setReconNote: () => S.setReconNote(2026, MP, 'fee', '2026-01', 'n'),
+          lockReconMonth: () => S.lockReconMonth(2026, 1, {}),
+          setFinLine: () => S.setFinLine(MP, 'fee', '2026-01', { accruedAmt: 1 }),
+          setFinOpening: () => S.setFinOpening(MP, 'fee', { amount: 1 }),
+        };
+        Object.keys(W).forEach(k => check(refused(W[k]), k + ' is refused for a member during maintenance'));
+        check(localStorage.getItem('savills-ppm-fee-db:v1') === bookBefore, 'the refused writes left the project book untouched');
+        check(localStorage.getItem('savills-ppm-revenue-db:v1') === revBefore, 'the refused writes left the revenue ledger untouched');
+        S.setRealIdentity({ username: 'sabdin@savills.us', name: 'Test Admin' });
+        check(!refused(() => S.saveVersion(MP, { note: 'superuser' })), 'a superuser can still write during maintenance');
+        S.setMaintenance(false);
+        S.setRealIdentity({ username: 'esobel@savills.us', name: 'Emily Sobel' });
+        check(!refused(() => S.saveVersion(MP, { note: 'after' })), 'with maintenance off, a member is not refused');
+      } finally {
+        try { S.setRealIdentity({ username: 'sabdin@savills.us', name: 'Test Admin' }); S.setMaintenance(false); } catch (e) {}
+        if (prevId) S.setRealIdentity(prevId); else S.setRealIdentity(null);
+        if (prevFee == null) localStorage.removeItem('savills-ppm-fee-db:v1'); else localStorage.setItem('savills-ppm-fee-db:v1', prevFee);
+        if (prevRev == null) localStorage.removeItem('savills-ppm-revenue-db:v1'); else localStorage.setItem('savills-ppm-revenue-db:v1', prevRev);
+      }
+      return bad.length ? bad.join(' | ') : true;
+    });
     test('Staffing · leader write guard', 'a guard on the staffing store stops every write path, and no guard changes nothing', () => {
       freshTrail();
       const bad = []; const check = (ok, label) => { if (!ok) bad.push(label); };
