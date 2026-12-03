@@ -1095,6 +1095,60 @@
     return eq(a[8].net, aug + jun, 'August');
   });
 
+  /* ---- the freeze holds the price: a rate change must not move a booked record ---- */
+
+  /* The same catalog with every rate 10% higher: what a republished grid looks like. */
+  function raisedCatalog() {
+    const titles = JSON.parse(JSON.stringify(C.titles)).map(t => {
+      t.rackRate = Math.round(t.rackRate * 1.1);
+      t.tiers.forEach(x => { x.rate = Math.round(x.rate * 1.1); x.rackRate = Math.round(x.rackRate * 1.1); });
+      return t;
+    });
+    return Object.assign({}, C, { titles: titles, detached: true });
+  }
+  const year12 = { timeline: { startMonth: 1, startYear: 2026, endMonth: 12, endYear: 2026 }, phases: [{ id: 'p1', name: 'Delivery', length: 12 }] };
+  const nets = (id, cat) => S.billingSeries(S.getProject(id), cat).map(x => x.net);
+  const sum = (a) => a.reduce((t, x) => t + x, 0);
+
+  test('Series · freeze', 'a rate change does not move a BOOKED record, and does move a pursuit', () => {
+    freshDb(); asAdmin();
+    const bk = S.saveProject(base(Object.assign({ id: 'fz1', project: { name: 'B', client: 'A', status: 'active' } }, year12)));
+    const pu = S.saveProject(base(Object.assign({ id: 'fz2', project: { name: 'P', client: 'A', status: 'submitted' } }, year12)));
+    const up = raisedCatalog();
+    const b0 = nets(bk.id, C), b1 = nets(bk.id, up), p0 = nets(pu.id, C), p1 = nets(pu.id, up);
+    if (!(sum(b0) > 0)) return 'the booked record priced at zero';
+    for (let i = 0; i < 12; i++) if (!near(b0[i], b1[i])) return 'booked month ' + (i + 1) + ' moved from ' + round(b0[i]) + ' to ' + round(b1[i]);
+    if (near(sum(p0), sum(p1))) return 'the pursuit did not follow the new rates (' + round(sum(p1)) + ')';
+    return true;
+  });
+
+  test('Series · freeze', 'flat billing spreads the frozen total evenly, whatever the rates say now', () => {
+    freshDb(); asAdmin();
+    const bk = S.saveProject(base(Object.assign({ id: 'fz3', project: { name: 'B', client: 'A', status: 'active' }, assumptions: { billingMode: 'flatline' } }, year12)));
+    const fin = S.getProject(bk.id).financials;
+    const a = nets(bk.id, raisedCatalog());
+    for (let i = 0; i < 12; i++) if (!near(a[i], fin.net / 12)) return 'month ' + (i + 1) + ' is ' + round(a[i]) + ', frozen total / 12 is ' + round(fin.net / 12);
+    return true;
+  });
+
+  test('Series · freeze', 'a booked record whose freeze is stale keeps following the live price', () => {
+    freshDb(); asAdmin();
+    const bk = S.saveProject(base(Object.assign({ id: 'fz4', project: { name: 'B', client: 'A', status: 'active' } }, year12)));
+    const rec = S.getProject(bk.id); rec.financials.stale = true; S.saveProject(rec);
+    if (!S.getProject(bk.id).financials.stale) return 'could not set up a stale record';
+    const a = nets(bk.id, C), b = nets(bk.id, raisedCatalog());
+    return !near(sum(a), sum(b)) || 'a stale record was held at its old freeze (' + round(sum(b)) + ')';
+  });
+
+  test('Series · freeze', 'a typed month still wins over the frozen price after a rate change', () => {
+    freshDb(); asAdmin();
+    const bk = S.saveProject(base(Object.assign({ id: 'fz5', project: { name: 'B', client: 'A', status: 'active' } }, year12)));
+    const rec = S.getProject(bk.id); rec.monthlyOverrides = { '2026-6': 15000 }; S.saveProject(rec);
+    const a = S.billingSeries(S.getProject(bk.id), raisedCatalog()).find(x => x.month === 6);
+    if (!a.overridden) return 'the cell is not flagged as overridden';
+    return eq(a.net, 15000, 'June');
+  });
+
   /* ---- plan adjustments ---- */
 
   test('Adjust · plan', 'an adjustment changes the month and the year total', () => {
