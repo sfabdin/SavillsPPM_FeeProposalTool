@@ -474,6 +474,29 @@
   try { _subIds = JSON.parse(localStorage.getItem(SUB_IDS_KEY) || '{}') || {}; } catch (e) { _subIds = {}; }
   const rememberSub = (kind, id) => { _subIds[kind] = id; try { localStorage.setItem(SUB_IDS_KEY, JSON.stringify(_subIds)); } catch (e) {} };
   const forgetSub = (kind) => { delete _subIds[kind]; try { localStorage.setItem(SUB_IDS_KEY, JSON.stringify(_subIds)); } catch (e) {} };
+  /* THE two ways a file reaches Box. Every store (projects, staff, studio,
+     revenue, history, the activity shards, the confirmed books, the drops,
+     the outbox) uploads through these; each used to build the same form and
+     the same request by hand. They return the raw response: what a 409, a
+     412 or a 404 MEANS differs per store, so each caller still decides.
+       uploadNewFile  creates `name` in a folder (409 when the name is taken)
+       overwriteFile  replaces a file's content; with an etag it sends
+                      If-Match, so Box answers 412 if a teammate saved first */
+  async function uploadNewFile(folderId, name, body) {
+    const token = await ensureToken(); if (!token) throw new Error('not authenticated');
+    const form = new FormData();
+    form.append('attributes', JSON.stringify({ name, parent: { id: folderId } }));
+    form.append('file', new Blob([body], { type: 'application/json' }), name);
+    return fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+  }
+  async function overwriteFile(fileId, name, body, etag) {
+    const token = await ensureToken(); if (!token) throw new Error('not authenticated');
+    const form = new FormData();
+    form.append('attributes', JSON.stringify({ name }));
+    form.append('file', new Blob([body], { type: 'application/json' }), name);
+    return fetch('https://upload.box.com/api/2.0/files/' + fileId + '/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token, ...(etag ? { 'If-Match': etag } : {}) }, body: form });
+  }
+
   async function listFolder(id) {
     const res = await boxFetch('/folders/' + id + '/items?fields=name,type,etag,size&limit=1000');
     if (!res.ok) { const err = new Error('could not list Box folder ' + id + ': ' + res.status); err.status = res.status; throw err; }
@@ -632,15 +655,7 @@
     }
     const token = await ensureToken();
     if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    const attrs = { name: 'projects.json' };
-    form.append('attributes', JSON.stringify(attrs));
-    form.append('file', new Blob([JSON.stringify(db)], { type: 'application/json' }), 'projects.json');
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + BOX_CONFIG.dataFileId + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_etag ? { 'If-Match': _etag } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(BOX_CONFIG.dataFileId, 'projects.json', JSON.stringify(db), _etag);
     if (res.status === 412) {
       // Etag mismatch: someone else saved first. Wait a beat, pull, merge, retry.
       await conflictPause(depth);
@@ -885,10 +900,7 @@
       if (hit) { _staffId = hit.id; try { localStorage.setItem('ufc_staff_file_id', hit.id); } catch (e) {} return hit.id; } }
     // 2) not there yet — first admin in creates it for everyone
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'staff.json', parent: { id: await folderFor('main') } }));
-    form.append('file', new Blob(['{}'], { type: 'application/json' }), 'staff.json');
-    const up = await fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+    const up = await uploadNewFile(await folderFor('main'), 'staff.json', '{}');
     if (up.status === 409) {                                     // raced another admin — use theirs
       try { const j = await up.json(); const cid = j.context_info && j.context_info.conflicts && j.context_info.conflicts.id; if (cid) { _staffId = cid; try { localStorage.setItem('ufc_staff_file_id', cid); } catch (e) {} return cid; } } catch (e) {}
       throw new Error('staff.json create conflict — reload to retry');
@@ -940,14 +952,7 @@
       if (remote && remote.allocations && Staff && Staff.mergeFromRemote) db = Staff.mergeFromRemote(remote);
     }
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'staff.json' }));
-    form.append('file', new Blob([JSON.stringify(db)], { type: 'application/json' }), 'staff.json');
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + id + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_staffEtag ? { 'If-Match': _staffEtag } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(id, 'staff.json', JSON.stringify(db), _staffEtag);
     if (res.status === 412) {
       /* Someone else saved first. Re-uploading our copy would erase their rows,
          so PULL → MERGE at record level → push the merged result. */
@@ -1000,14 +1005,7 @@
     const id = BOX_CONFIG.studioFileId;
     if (!id || /PASTE/.test(id)) return;                         // local-only until configured
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'studio.json' }));
-    form.append('file', new Blob([JSON.stringify(s)], { type: 'application/json' }), 'studio.json');
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + id + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_studioEtag ? { 'If-Match': _studioEtag } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(id, 'studio.json', JSON.stringify(s), _studioEtag);
     if (res.status === 412) {
       // Someone else saved first. Re-uploading our copy as-is would erase their
       // baselines/scenarios, so PULL → MERGE at record level → retry, same as
@@ -1079,10 +1077,7 @@
     { const hit = await findByName('main', 'revenue.json');
       if (hit) { _revId = hit.id; try { localStorage.setItem('ufc_revenue_file_id', hit.id); } catch (e) {} return hit.id; } }
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'revenue.json', parent: { id: await folderFor('main') } }));
-    form.append('file', new Blob([JSON.stringify(Store.defaultRevenue())], { type: 'application/json' }), 'revenue.json');
-    const up = await fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+    const up = await uploadNewFile(await folderFor('main'), 'revenue.json', JSON.stringify(Store.defaultRevenue()));
     if (up.status === 409) {                                     // raced another admin — use theirs
       try { const j = await up.json(); const cid = j.context_info && j.context_info.conflicts && j.context_info.conflicts.id; if (cid) { _revId = cid; try { localStorage.setItem('ufc_revenue_file_id', cid); } catch (e) {} return cid; } } catch (e) {}
       throw new Error('revenue.json create conflict — reload to retry');
@@ -1153,14 +1148,7 @@
     const id = await resolveRevenueFileId();
     if (!id) return;
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'revenue.json' }));
-    form.append('file', new Blob([JSON.stringify(r)], { type: 'application/json' }), 'revenue.json');
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + id + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_revEtag ? { 'If-Match': _revEtag } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(id, 'revenue.json', JSON.stringify(r), _revEtag);
     if (res.status === 412) {
       // A teammate saved first. Re-uploading ours as-is would erase their work,
       // so pull → merge per row → retry.
@@ -1224,11 +1212,7 @@
     const token = await ensureToken(); if (!token) throw new Error('not signed in to Box');
     const body = JSON.stringify(drop);
     const existing = await findByName('main', name);
-    const form = new FormData();
-    form.append('attributes', JSON.stringify(existing ? { name } : { name, parent: { id: await folderFor('main') } }));
-    form.append('file', new Blob([body], { type: 'application/json' }), name);
-    const url = existing ? 'https://upload.box.com/api/2.0/files/' + existing.id + '/content' : 'https://upload.box.com/api/2.0/files/content';
-    const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+    const res = existing ? await overwriteFile(existing.id, name, body) : await uploadNewFile(await folderFor('main'), name, body);
     if (!res.ok) throw new Error('Box refused ' + name + ': HTTP ' + res.status);
     return { name, replaced: !!existing };
   }
@@ -1270,10 +1254,7 @@
     { const hit = await findByName('main', 'history.json');
       if (hit) { _histId = hit.id; try { localStorage.setItem('ufc_history_file_id', hit.id); } catch (e) {} return hit.id; } }
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'history.json', parent: { id: await folderFor('main') } }));
-    form.append('file', new Blob([JSON.stringify({ schemaVersion: 1, snapshots: {} })], { type: 'application/json' }), 'history.json');
-    const up = await fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+    const up = await uploadNewFile(await folderFor('main'), 'history.json', JSON.stringify({ schemaVersion: 1, snapshots: {} }));
     if (up.status === 409) {
       try { const j = await up.json(); const cid = j.context_info && j.context_info.conflicts && j.context_info.conflicts.id; if (cid) { _histId = cid; try { localStorage.setItem('ufc_history_file_id', cid); } catch (e) {} return cid; } } catch (e) {}
       throw new Error('history.json create conflict — reload to retry');
@@ -1302,14 +1283,7 @@
     const id = await resolveHistoryFileId();
     if (!id) return;
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: 'history.json' }));
-    form.append('file', new Blob([JSON.stringify(h)], { type: 'application/json' }), 'history.json');
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + id + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_histEtag ? { 'If-Match': _histEtag } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(id, 'history.json', JSON.stringify(h), _histEtag);
     if (res.status === 412) {
       /* A teammate wrote first. Snapshots are immutable once taken, so the
          merge is a plain union by id — no field-level conflict to resolve. */
@@ -1449,10 +1423,7 @@
     if (!create) return null;
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
     const seed = JSON.stringify({ schemaVersion: 1, month, updatedAt: null, entries: {} });
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: actName(month), parent: { id: await folderFor('logs') } }));
-    form.append('file', new Blob([seed], { type: 'application/json' }), actName(month));
-    const up = await fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+    const up = await uploadNewFile(await folderFor('logs'), actName(month), seed);
     if (up.status === 409) {                                   // raced a teammate — use theirs
       try { const j = await up.json(); const cid = j.context_info && j.context_info.conflicts && j.context_info.conflicts.id;
             if (cid) { rememberActId(month, cid); return cid; } } catch (e) {}
@@ -1493,14 +1464,7 @@
     const id = await resolveActShardId(month, true);
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
     const body = JSON.stringify({ schemaVersion: 1, month, updatedAt: merged.updatedAt, entries: merged.entries });
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: actName(month) }));
-    form.append('file', new Blob([body], { type: 'application/json' }), actName(month));
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + id + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_actEtags[month] ? { 'If-Match': _actEtags[month] } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(id, actName(month), body, _actEtags[month]);
     if (res.status === 412) {
       if ((depth || 0) >= 4) throw new Error('activity push failed: repeated conflicts on ' + month);
       await conflictPause(depth);
@@ -1674,10 +1638,7 @@
     if (!create) return null;
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
     const seed = (Confirm() && Confirm().serialize(ym)) || JSON.stringify({ schemaVersion: 2, id: ym, cycle: ym, confirmations: {}, projects: {} });
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: confName(ym), parent: { id: await folderFor('books') } }));
-    form.append('file', new Blob([seed], { type: 'application/json' }), confName(ym));
-    const up = await fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
+    const up = await uploadNewFile(await folderFor('books'), confName(ym), seed);
     if (up.status === 409) {
       try { const j = await up.json(); const cid = j.context_info && j.context_info.conflicts && j.context_info.conflicts.id;
             if (cid) { rememberConfId(ym, cid); return cid; } } catch (e) {}
@@ -1737,14 +1698,7 @@
     const id = await resolveConfId(ym, true);
     const token = await ensureToken(); if (!token) throw new Error('not authenticated');
     const body = C.serialize(ym); if (!body) return;
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name: confName(ym) }));
-    form.append('file', new Blob([body], { type: 'application/json' }), confName(ym));
-    const res = await fetch('https://upload.box.com/api/2.0/files/' + id + '/content', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, ...(_confEtags[ym] ? { 'If-Match': _confEtags[ym] } : {}) },
-      body: form,
-    });
+    const res = await overwriteFile(id, confName(ym), body, _confEtags[ym]);
     if (res.status === 412) {
       if ((depth || 0) >= 4) throw new Error('confirmed-book push failed: repeated conflicts on ' + ym);
       await conflictPause(depth);
@@ -1912,20 +1866,6 @@
     if (!(res.ok || res.status === 409)) throw new Error('Box refused the file: HTTP ' + res.status);
     return { name, folder: INVOICE_FOLDER, folderId: folder };
   };
-  async function uploadNewFile(folderId, name, body) {
-    const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name, parent: { id: folderId } }));
-    form.append('file', new Blob([body], { type: 'application/json' }), name);
-    return fetch('https://upload.box.com/api/2.0/files/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
-  }
-  async function overwriteFile(fileId, name, body) {
-    const token = await ensureToken(); if (!token) throw new Error('not authenticated');
-    const form = new FormData();
-    form.append('attributes', JSON.stringify({ name }));
-    form.append('file', new Blob([body], { type: 'application/json' }), name);
-    return fetch('https://upload.box.com/api/2.0/files/' + fileId + '/content', { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
-  }
   const stampName = (iso) => String(iso).replace(/\.\d+Z$/, 'Z').replace(/[-:]/g, '').replace('T', '-');
   /** Queue one message: { event, to: [emails], cc?: [emails], subject, html?, text?, data?, at? }.
       Returns the message id, or null when there is nobody to send it to. */
