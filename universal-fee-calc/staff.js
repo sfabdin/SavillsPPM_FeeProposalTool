@@ -668,6 +668,20 @@
   }
 
   // ---------- allocations ----------
+  /* WRITE GUARD. The staffing page installs one while a revenue leader works
+     in a scoped view: it is asked before every allocation save or delete and
+     every contract-gap dismiss/restore, and returns a reason to refuse (or
+     nothing to allow). Living here, under every write path, means no button
+     on the page can go around it. No guard (every other page, every admin
+     view) = no change in behaviour. */
+  let _writeGuard = null;
+  function setWriteGuard(fn) { _writeGuard = typeof fn === 'function' ? fn : null; }
+  function guardWrite(kind, row) {
+    if (!_writeGuard || !row) return;
+    const why = _writeGuard(kind, row);
+    if (why) { const e = new Error(String(why)); e.writeGuard = true; throw e; }
+  }
+  const gapKeyRow = (key) => { const m = /^fee:([^|]+)\|/.exec(String(key || '')); return m ? { feeId: m[1] } : { legacyName: String(key || '') }; };
   function listAllocations() { return readDb().allocations.slice(); }
   /** A typed or picked project → { feeId } | { internal } | null. Accepts a
       fee id, a key, a label, an internal line's label. */
@@ -689,6 +703,10 @@
     }
     if (a.feeId) { delete a.internal; delete a.legacyName; }
     else if (a.internal) { delete a.legacyName; }
+    if (_writeGuard) {   // both the row as it will be and the row as it was must be allowed
+      guardWrite('save', a);
+      if (a.id) guardWrite('save', db.allocations.find(x => x.id === a.id) || storedAlloc(a.id));
+    }
     // ensure the person exists in the roster. Names like "Pooled Support"
     // are contract pools — a shared bucket several people bill toward, not
     // an individual — flagged so views can label them.
@@ -741,6 +759,7 @@
   function deleteAllocation(id) {
     const db = readDb();
     const gone = db.allocations.find(x => x.id === id) || storedAlloc(id);
+    guardWrite('delete', gone);
     db.allocations = db.allocations.filter(x => x.id !== id);
     db.deleted = db.deleted || {};
     db.deleted[id] = new Date().toISOString();
@@ -2358,6 +2377,7 @@
   /** Hide a contract-staffing row from the working list, with a reason. */
   function dismissGap(key, reason) {
     if (!key) return null;
+    guardWrite('dismiss', gapKeyRow(key));
     const db = readDb();
     db.dismissedGaps = db.dismissedGaps || {};
     const S2 = window.UFC_Store;
@@ -2370,6 +2390,7 @@
   }
   /** Put a dismissed row back on the working list. */
   function restoreGap(key) {
+    guardWrite('restore', gapKeyRow(key));
     const db = readDb();
     if (!db.dismissedGaps || !db.dismissedGaps[key]) return false;
     delete db.dismissedGaps[key];
@@ -3351,7 +3372,9 @@
       const done = (readDb().meta || {}).cleanupSeeds || {};
       if (done[seed.id]) return;
       let result;
-      try { result = applyCleanupSeed(seed); } catch (e) { console.warn('cleanup seed failed', seed.id, e); return; }
+      // a one-time data repair, not a person's edit: the leader write guard does not apply
+      const g = _writeGuard; _writeGuard = null;
+      try { result = applyCleanupSeed(seed); } catch (e) { console.warn('cleanup seed failed', seed.id, e); return; } finally { _writeGuard = g; }
       const db = readDb(); db.meta = db.meta || {}; db.meta.cleanupSeeds = Object.assign({}, db.meta.cleanupSeeds, { [seed.id]: Object.assign({ at: new Date().toISOString() }, result) });
       writeDb(db);
       logStaff('staff-cleanup', Object.assign({ seed: seed.id }, result));
@@ -3597,7 +3620,7 @@
     listPeople, getPerson, savePerson, monthHours, setMonthHours, capacityHours,
     // practice group
     DEFAULT_GROUP, groupList, personGroup, setPersonGroup, setViewGroup, viewGroup, inView,
-    setViewTeam, viewTeam, setViewProjects, viewProjects, projectInView, orgDb, orgAt, setOrg, orgPerson, orgPeople, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
+    setWriteGuard, setViewTeam, viewTeam, setViewProjects, viewProjects, projectInView, orgDb, orgAt, setOrg, orgPerson, orgPeople, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
     // allocations
     listAllocations, saveAllocation, deleteAllocation, personIdForName,
     distinctProjects, distinctClients, allocationWindow, defaultWindow,
