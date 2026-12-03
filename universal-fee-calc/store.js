@@ -3035,6 +3035,42 @@
     const i = String(k).indexOf('-');
     return String(k).slice(0, i) + '-' + String(parseInt(String(k).slice(i + 1), 10)).padStart(2, '0');
   }
+  /** Does this record's frozen price still stand? Booked, stamped, and nobody
+      has changed its inputs since the stamp. A record that still rides its
+      imported monthly figures is not priced off the grid at all, so its
+      import stays the authority (same rule as monthlySeries). */
+  function freezeHolds(p) {
+    const fin = p && p.financials;
+    if (!fin || !Array.isArray(fin.byMonth) || !fin.byMonth.length) return false;
+    if (!BOOKED_STATUSES.has(p.project && p.project.status)) return false;
+    if (fin.stale || fin.basis === 'live') return false;
+    if (fin.inputsHash && fin.inputsHash !== financialsInputsHash(p)) return false;   // edited since the stamp, not yet saved as stale
+    if (p.source && p.source.importedByMonth && !ptActive(p) && !(p.source && p.source.reconciled)) return false;
+    return true;
+  }
+  /** The fee each month AT THE FROZEN PRICE, before overrides and slips, or
+      null when the freeze does not hold. Until December 2026 billingSeries
+      took every month's fee from the live compute, so republishing the rate
+      grid, or committing a Rate Grid Reconciliation, moved the monthly
+      figures of every booked project on Revenue Projections, the confirmed
+      book and Executive Reporting, while the contract total (read from the
+      freeze) stayed put. The price now comes from the freeze; the calendar
+      still follows the record: phase billing uses the frozen month figures,
+      flat billing spreads the frozen total evenly, exactly as the live
+      compute spreads its own. */
+  function frozenFeeSeries(p) {
+    if (!freezeHolds(p)) return null;
+    const fin = p.financials;
+    const months = enumerateMonths(p.timeline);
+    if (!months.length) return null;
+    if ((p.assumptions && p.assumptions.billingMode) === 'flatline') {
+      const flat = (fin.net || 0) / months.length;
+      return months.map(m => ({ year: m.year, month: m.month, amount: flat }));
+    }
+    const net = {};
+    fin.byMonth.forEach(x => { const [y, m] = String(x.ym).split('-').map(Number); net[y + '-' + m] = x.net || 0; });
+    return months.map(m => ({ year: m.year, month: m.month, amount: net[m.year + '-' + m.month] || 0 }));
+  }
   function billingSeries(p, catalog) {
     const fs = (p.assumptions && p.assumptions.feeShare) || {};
     const pct = fs.enabled ? (parseFloat(fs.pct) || 0) / 100 : 0;
@@ -3063,9 +3099,11 @@
     const ptm = passThroughMonths(p);
     const ptFor = (k) => { const ym = padYM(k); return { passClient: ptm.client[ym] || 0, passCost: ptm.cost[ym] || 0, shareBase: (ptm.shareBase || {})[ym] || 0 }; };
     Object.keys(base).forEach(k => { const x = ptFor(k); base[k].passClient = x.passClient; base[k].passCost = x.passCost; base[k].shareBase = x.shareBase; });
-    // The live series carries the same months with overrides + changes folded
-    // in; use it as the authority on `net` and on the flags.
-    const live = monthlySeries(p, catalog) || [];
+    // The series that carries each month's `net` and its flags, with overrides,
+    // slips and adjustments folded in. For a record whose freeze holds it is
+    // built from the frozen price; for everything else it is the live compute.
+    const held = frozenFeeSeries(p);
+    const live = held ? applyOverrides(held, p) : (monthlySeries(p, catalog) || []);
     const out = [];
     const seen = {};
     live.forEach(s => {
