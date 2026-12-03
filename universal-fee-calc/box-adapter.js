@@ -1216,21 +1216,24 @@
     const drop = JSON.parse(txt); drop._fileId = f.id;
     return drop;
   };
-  /** Write the org drop with the signed-in session — the on-demand pull when
-      the server-side Box app is not configured. Creates or replaces. */
-  Box.writeOrgDrop = async function (drop) {
+  /** Write a drop file (org-latest.json, clockify-latest.json) into Main
+      Source with the signed-in session — the path when the server-side Box
+      app is not authorised. Creates or replaces. */
+  async function writeMainDrop(name, drop) {
     if (!BOX_CONFIG.enabled) throw new Error('Box is off');
     const token = await ensureToken(); if (!token) throw new Error('not signed in to Box');
-    const body = JSON.stringify(drop); const name = 'org-latest.json';
+    const body = JSON.stringify(drop);
     const existing = await findByName('main', name);
     const form = new FormData();
     form.append('attributes', JSON.stringify(existing ? { name } : { name, parent: { id: await folderFor('main') } }));
     form.append('file', new Blob([body], { type: 'application/json' }), name);
     const url = existing ? 'https://upload.box.com/api/2.0/files/' + existing.id + '/content' : 'https://upload.box.com/api/2.0/files/content';
     const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + token }, body: form });
-    if (!res.ok) throw new Error('Box refused org-latest.json: HTTP ' + res.status);
+    if (!res.ok) throw new Error('Box refused ' + name + ': HTTP ' + res.status);
     return { name, replaced: !!existing };
-  };
+  }
+  Box.writeOrgDrop = (drop) => writeMainDrop('org-latest.json', drop);
+  Box.writeClockifyDrop = (drop) => writeMainDrop('clockify-latest.json', drop);
   /** Push the revenue book now — a lock or a status should reach Box before the tab closes. */
   Box.flushRevenue = async function () { clearTimeout(_revTimer); await revenuePushNow(); };
   /** Pull-if-changed + row-level merge + hydrate — so a tab left open all day

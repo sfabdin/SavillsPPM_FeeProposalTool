@@ -19,12 +19,12 @@ the original build so existing links and bookmarks keep working.
 | `BOX_CLIENT_ID` | **Yes** | `api/box-token.js` | The Box app's Client ID. Sign-in breaks without it. |
 | `BOX_CLIENT_SECRET` | **Yes** | `api/box-token.js` | Sign-in breaks without it. Never expose client-side. |
 | `BOX_FOLDER_ID` | Optional | `api/_auth.js`, `api/_boxserver.js` | The shared data folder. Defaults to the production folder; set it only to point a deployment at a different one. |
-| `BOX_CCG_CLIENT_ID`, `BOX_CCG_CLIENT_SECRET`, `BOX_ENTERPRISE_ID` | For the nightly jobs | `api/_boxserver.js` | Server-to-server Box sign-in for the daily Clockify and org-chart drops. |
+| `BOX_CCG_CLIENT_ID`, `BOX_CCG_CLIENT_SECRET`, `BOX_ENTERPRISE_ID` | Optional | `api/_boxserver.js` | Server-to-server Box sign-in for the scheduled Clockify and org-chart drops. Needs a Box admin to authorise the app. Without it, the first staffing page opened each day pulls Clockify and saves the drop with the viewer's own Box sign-in. |
 | `CRON_SECRET` | For the nightly jobs | `api/clockify-daily.js`, `api/org-daily.js` | Lets only Vercel's scheduler call them. |
 | `BAMBOO_SUBDOMAIN`, `BAMBOO_API_KEY` | For the org chart | `api/org.js`, `api/org-daily.js` | BambooHR, read-only. |
 | `CLAUDE_MODEL` | Optional | `api/extract.js` | Pins the extraction model. Unset, the function uses `claude-opus-5-5` and falls back to `claude-sonnet-5-5`. When Anthropic retires a model, check the list in `api/extract.js`: in November 2026 every id on it had been retired and extraction failed for everyone. |
 | `ANTHROPIC_API_KEY` | For Ingestion Studio | `api/extract.js` | Only needed for PDF proposal extraction. |
-| `CLOCKIFY_API_KEY` | For actuals | `api/clockify.js` | Server-side only. |
+| `CLOCKIFY_API_KEY` | For actuals | `api/clockify.js`, `api/clockify-daily.js` | Server-side only. |
 | `CLOCKIFY_WORKSPACE_ID` | For actuals | `api/clockify.js` | The workspace the Reports API aggregates over. |
 
 Set for **Production, Preview, and Development**, then redeploy — Vercel does

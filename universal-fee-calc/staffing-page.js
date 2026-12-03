@@ -1498,12 +1498,12 @@
     const metaLine = has ? `<div class="meta-line">Loaded <b>${meta.rows}</b> actual rows across <b>${(meta.months || []).length}</b> month(s)${meta.importedAt ? ` · last import ${new Date(meta.importedAt).toLocaleString()}` : ''}. <a href="#" id="clear-actuals">Clear actuals</a></div>` : '';
     return `<div class="import-card">
       <h3>${has ? 'Update actual hours' : 'Load actual hours (Clockify)'}</h3>
-      <p>Three ways in — all the same small, pre-aggregated file (hours by <em>user × project × month</em>), never raw time entries or a live API crawl: <strong>① drop a CSV</strong> exported from Clockify by hand, <strong>② pull via API</strong> (a serverless proxy asks Clockify's Reports API for the aggregated summary — one request), or <strong>③ the nightly drop</strong> (a scheduled job writes the same file to Box each night, and this page takes it on its own). Users match by name, projects by name — anything unmatched is listed so you can fix it at source. Clockify project names that carry a <strong>Salesforce ID</strong> match through it automatically — the most reliable join, immune to renames.</p>
+      <p>Three ways in — all the same small, pre-aggregated file (hours by <em>user × project × month</em>), never raw time entries or a live API crawl: <strong>① drop a CSV</strong> exported from Clockify by hand, <strong>② pull via API</strong> (a serverless proxy asks Clockify's Reports API for the aggregated summary — one request), or <strong>③ the daily drop</strong> (the first person to open this page each day pulls the same file and saves it to Box, and everyone after takes it on its own). Users match by name, projects by name — anything unmatched is listed so you can fix it at source. Clockify project names that carry a <strong>Salesforce ID</strong> match through it automatically — the most reliable join, immune to renames.</p>
       ${metaLine}
       <div class="drop" id="drop"><div class="big">Drop Clockify CSV here, or click to choose</div><div class="sm">Detailed report → group by User, or Summary report by User + Project. Needs a duration column and (ideally) a date.</div></div>
       <div class="imp-actions" style="margin-top:12px">
         <button class="btn btn-secondary" id="pull-api">⟳ Pull from Clockify (API)</button>
-        <button class="btn btn-ghost" id="retake-drop" title="Forget which nightly drop this book took and commit today's again — it replaces every month the drop covers. The repair when two browsers show different hours.">↻ Re-take today's drop</button>
+        <button class="btn btn-ghost" id="retake-drop" title="Forget which daily drop this book took and commit today's again — it replaces every month the drop covers. The repair when two browsers show different hours.">↻ Re-take today's drop</button>
         <span class="note-txt" id="pull-note">API pull uses the aggregated summary report for the current window — one small request, never raw entries.</span>
       </div>
     </div>`;
@@ -1583,7 +1583,7 @@
     });
     const note = $('#pull-note');
     const setNote = (msg, bad) => { if (note) { note.textContent = msg; note.style.color = bad ? '#8f2418' : ''; } };
-    { const rt = $('#retake-drop'); if (rt) rt.onclick = async () => { if (!confirm('Re-take today\'s Clockify drop?\n\nEvery month the drop covers is replaced with the drop\'s hours — the same thing the nightly take does. Use this when two browsers show different hours.')) return; rt.disabled = true; try { S.resetClockifyDrop(); state.drop = null; await takeClockifyDrop(); if (!(S.readDb().meta || {}).clockifyDropTakenAt) toast('No drop in Box to take — pull from the API or drop a CSV instead.'); } catch (e) { toast('Could not re-take the drop: ' + (e.message || e)); } finally { rt.disabled = false; renderAll(); } }; }
+    { const rt = $('#retake-drop'); if (rt) rt.onclick = async () => { if (!confirm('Re-take today\'s Clockify drop?\n\nEvery month the drop covers is replaced with the drop\'s hours — the same thing the daily take does. Use this when two browsers show different hours.')) return; rt.disabled = true; try { S.resetClockifyDrop(); state.drop = null; await takeClockifyDrop(); if (!(S.readDb().meta || {}).clockifyDropTakenAt) toast('No drop in Box to take — pull from the API or drop a CSV instead.'); } catch (e) { toast('Could not re-take the drop: ' + (e.message || e)); } finally { rt.disabled = false; renderAll(); } }; }
     const pa = $('#pull-api');
     if (pa) pa.onclick = async () => {
       const ms = months();
@@ -2606,10 +2606,41 @@
      onto the roster, lateness stats — and stamps which drop was taken, so
      a second tab or a second admin does not import it again. */
   const parseLateness = (txt) => S.parseCsvRows(txt).map(o => ({ user: o.User, ym: o.Month, entries: +o.Entries || 0, hours: +o.Hours || 0, avgLag: +o.AvgLagDays || 0, maxLag: +o.MaxLagDays || 0, pctWithin3: +o.PctWithin3d || 0, pctWithin7: +o.PctWithin7d || 0, lastWorked: o.LastWorked || '', lastEntered: o.LastEntered || '' })).filter(r => r.user && r.ym);
+  /* The first open of the day pulls it (Dec 2026). The scheduled job needs a
+     Box server app (CCG) that an admin has to authorise; until then — or if
+     the job stops — the first staffing page to open on a new day asks
+     /api/clockify-daily?pull=1 with the viewer's own Box session, writes the
+     drop to Box with that session, and commits it below. Everyone after
+     takes the file from Box as before. One try per browser per hour, so a
+     failing pull is not repeated on every reload. */
+  const FIRST_OPEN_KEY = 'ufc_ck_first_open_try_v1';
+  const dropDue = (drop) => !drop || !drop.pulledAt || calDays(drop.pulledAt) >= 1;
+  async function pullDropNow() {
+    try { if (Date.now() - (+localStorage.getItem(FIRST_OPEN_KEY) || 0) < 3600e3) return null; localStorage.setItem(FIRST_OPEN_KEY, String(Date.now())); } catch (e) {}
+    state.firstOpen = { at: new Date().toISOString(), status: 'pulling' };
+    toast('Refreshing Clockify hours for today — about half a minute…');
+    try {
+      const r = await fetch('/api/clockify-daily?pull=1', { headers: await apiHeaders(), cache: 'no-store' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.drop || !j.drop.pulledAt) throw new Error((j.error || ('HTTP ' + r.status)) + (j.detail ? ' — ' + j.detail : ''));
+      const Box = window.UFC_Box;
+      if (!(j.box && j.box.fileId) && Box && Box.writeClockifyDrop) {
+        try { await Box.writeClockifyDrop(j.drop); } catch (e) { console.warn('clockify drop write', e); state.firstOpen.saveError = String(e.message || e); }
+      }
+      state.firstOpen.status = 'ok';
+      return j.drop;
+    } catch (e) {
+      console.warn('clockify first-open pull', e);
+      state.firstOpen.status = 'failed'; state.firstOpen.error = String(e.message || e);
+      return null;
+    }
+  }
   async function takeClockifyDrop() {
     const Box = window.UFC_Box; if (!(Box && Box.enabled && Box.pullClockifyDrop)) return;
-    const drop = await Box.pullClockifyDrop(); if (!drop || !drop.pulledAt) { state.drop = null; return; }
-    state.drop = { pulledAt: drop.pulledAt, takenAt: (S.readDb().meta || {}).clockifyDropTakenAt || '' };
+    let drop = await Box.pullClockifyDrop();
+    if (dropDue(drop)) { const fresh = await pullDropNow(); if (fresh) drop = fresh; }
+    if (!drop || !drop.pulledAt) { state.drop = null; return; }
+    state.drop = { pulledAt: drop.pulledAt, source: drop.source || '', pulledBy: drop.pulledBy || '', takenAt: (S.readDb().meta || {}).clockifyDropTakenAt || '' };
     if (!(drop.pulledAt > (S.clockifyDropAt() || ''))) return;       // already taken (by this store or a teammate's)
     const parts = [];
     if (drop.actuals && drop.actuals.csv) {
@@ -2624,7 +2655,7 @@
     if (drop.lateness && drop.lateness.csv) { const rows = parseLateness(drop.lateness.csv); if (rows.length) { S.setLateness(rows); parts.push('lateness for ' + rows.length + ' person-months'); } }
     S.markClockifyDrop(drop.pulledAt);
     state.drop.takenAt = new Date().toISOString();
-    toast('Clockify refreshed from this morning\'s pull (' + new Date(drop.pulledAt).toLocaleString() + '): ' + (parts.join(', ') || 'nothing new') + '.', 'ok');
+    toast('Clockify refreshed from today\'s pull (' + new Date(drop.pulledAt).toLocaleString() + '): ' + (parts.join(', ') || 'nothing new') + '.', 'ok');
     if (state.winStart) renderAll();
   }
 
@@ -2841,13 +2872,17 @@
     {
       const d = state.drop; const taken = (S.readDb().meta || {}).clockifyDropAt;
       const js = state.jobStatus;   // from /api/clockify-daily?status=1 — booleans only
-      const jsTxt = !js ? '' : js.error ? ` <span class="vmini">(could not ask the job: ${esc(js.error)})</span>`
-        : js.ready ? ' Every variable the job needs is set in Vercel, so look at the cron log there (Deployments → Functions → /api/clockify-daily) — the run itself is failing.'
-        : ` <b>The job cannot run: Vercel is missing ${esc(js.missing.join(', '))}.</b> Set them under Settings → Environment Variables, redeploy, and the next 10:00 UTC run (or a manual call with the cron secret) writes the file.`;
-      const stale = d && calDays(d.pulledAt) > 1;
-      html += `<div class="note-txt" style="margin:0 0 14px;padding:8px 12px;background:${d && !stale ? '#eaf6ee' : d ? '#fdf6e3' : '#fbe9e7'};border-left:3px solid ${d && !stale ? '#1f7a44' : d ? '#e8b563' : '#c0392b'}">⏰ <b>Nightly pull:</b> ${d
-        ? `clockify-latest.json in Box was written ${esc(agoTxt(d.pulledAt))} <span class="vmini">· ${esc(new Date(d.pulledAt).toLocaleString())}</span>${taken === d.pulledAt ? ' and is in this book' : ' · <b>not yet committed here</b> (reload to take it)'}.${stale ? ' <b>The job has not written a newer file since</b> — it runs at 10:00 UTC daily; if it stopped, the Vercel cron log says why.' : ''}`
-        : `<b>no file has ever landed in Box</b> — the scheduled job (api/clockify-daily, 10:00 UTC daily) has never completed, so the hours on this page are from the last manual pull${(S.actualsMeta().importedAt ? ' (' + esc(agoTxt(S.actualsMeta().importedAt)) + ')' : '')}.`}${jsTxt}${!d || stale ? ' Until it runs, pull by hand below.' : ''}</div>`;
+      const fo = state.firstOpen;    // this page's own first-open pull, if it ran
+      const ckMissing = js && !js.error && js.configured && js.configured.clockify === false;
+      const foTxt = !fo ? '' : fo.status === 'pulling' ? ' <b>Pulling today\'s hours now…</b>'
+        : fo.status === 'failed' ? ` <b>This page tried to pull today's hours and Clockify or the proxy refused:</b> ${esc(fo.error || '')}. It tries again in an hour, or pull by hand below.`
+        : fo.saveError ? ` Pulled by this page, but <b>Box would not save the file</b> (${esc(fo.saveError)}), so teammates will pull their own.` : '';
+      const stale = d && calDays(d.pulledAt) > 0;
+      const how = d && d.source === 'first-open' ? `pulled when ${d.pulledBy ? '<b>' + esc(String(d.pulledBy).split('@')[0]) + '</b>' : 'a teammate'} opened this page` : 'written by the scheduled job';
+      html += `<div class="note-txt" style="margin:0 0 14px;padding:8px 12px;background:${d && !stale ? '#eaf6ee' : d ? '#fdf6e3' : '#fbe9e7'};border-left:3px solid ${d && !stale ? '#1f7a44' : d ? '#e8b563' : '#c0392b'}">⏰ <b>Daily pull:</b> ${d
+        ? `clockify-latest.json in Box was ${how} ${esc(agoTxt(d.pulledAt))} <span class="vmini">· ${esc(new Date(d.pulledAt).toLocaleString())}</span>${taken === d.pulledAt ? ' and is in this book' : ' · <b>not yet committed here</b> (reload to take it)'}.`
+        : `<b>no file in Box yet</b>, so the hours on this page are from the last manual pull${(S.actualsMeta().importedAt ? ' (' + esc(agoTxt(S.actualsMeta().importedAt)) + ')' : '')}.`}
+        The first person to open this page each day pulls the day's hours from Clockify and saves them to Box with their own sign-in; everyone after takes that file.${ckMissing ? ' <b>Vercel is missing CLOCKIFY_API_KEY / CLOCKIFY_WORKSPACE_ID</b>, so no pull can run.' : ''}${foTxt}</div>`;
     }
     html += `<div id="import-anchor"></div>` + importCard(has, am);
     if (state.clockifyReport) html += reportBlock(state.clockifyReport);
