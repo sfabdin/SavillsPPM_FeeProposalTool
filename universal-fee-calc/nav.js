@@ -28,7 +28,7 @@
       desc: 'Benchmark a proposal against a cohort, or compare up to five side by side — fee, team mix, rates, scope.' },
     { href: 'Proposal Analytics.html',       label: 'Proposal Analytics',  group: 'Pursue & price',
       desc: 'Pipeline and win/loss analytics — where proposals come from and why we win or lose.' },
-    // ── 2 · Plan the people (admin) ──
+    // ── 2 · Plan the people (admins: everything; a revenue leader: their team) ──
     { href: 'Staffing Matrix.html',          label: 'Staffing, Bandwidth & Clockify', group: 'Plan the people',
       desc: 'Who is working on what and how loaded they are, in the order the work happens — Allocations, Staffing, Tracking — with the data up top. A revenue leader sees it scoped to their team from the org chart.' },
     // ── 3 · Commit the number ──
@@ -71,7 +71,7 @@
     { href: 'Executive Reporting.html',      label: 'Executive Reporting', group: 'Report', exec: true,
       desc: 'Pipeline against budget, clients, leaders, rates and delivery, read live from the shared data files. Restricted access.' },
   ];
-  const ADMIN_GROUPS = ['Plan the people', 'Track the money', 'Admin'];
+  const ADMIN_GROUPS = ['Track the money', 'Admin'];   // Plan the people is open to revenue leaders (their team view)
   const NAVY = '#25273A', YEL = '#FFDF00', TEAL = '#0E7C7B';
   const here = (location.pathname.split('/').pop() || '').toLowerCase();
 

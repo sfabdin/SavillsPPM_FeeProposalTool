@@ -1665,6 +1665,32 @@
              sq(loop.length, 1, 'a reporting loop is cut') && sq(logged, 1, 'the pull is on the trail') &&
              sq(scope.people.join(), 'stp_jane,stp_omar,stp_lee', 'the team view\'s people are the org team') && sq(scope.projects.length, 0, 'and no fee projects until one is led or allocated');
     });
+    test('Staffing · leader write guard', 'a guard on the staffing store stops every write path, and no guard changes nothing', () => {
+      freshTrail();
+      const bad = []; const check = (ok, label) => { if (!ok) bad.push(label); };
+      const refused = (f) => { try { f(); return false; } catch (e) { return !!(e && e.writeGuard); } };
+      ST.saveAllocation({ id: 'wg_own', personId: 'stp_jane', personName: 'Jane Tester', feeId: 'wg_mine', project: 'Mine', client: 'Acme', start: '2026-03', end: '2026-06', pct: 40 });
+      ST.saveAllocation({ id: 'wg_other', personId: 'stp_jane', personName: 'Jane Tester', feeId: 'wg_theirs', project: 'Theirs', client: 'Acme', start: '2026-03', end: '2026-06', pct: 40 });
+      // the page's rule, in miniature: only rows on 'wg_mine' may change
+      ST.setWriteGuard((kind, row) => row.feeId === 'wg_mine' ? null : 'not yours');
+      try {
+        const other = ST.listAllocations().find(a => a.id === 'wg_other');
+        const own = ST.listAllocations().find(a => a.id === 'wg_own');
+        check(refused(() => ST.saveAllocation({ personId: 'stp_jane', personName: 'Jane Tester', feeId: 'wg_theirs', project: 'Theirs', client: 'Acme', start: '2026-03', pct: 10 })), 'adding a row on another project is refused');
+        check(refused(() => ST.saveAllocation(Object.assign({}, other, { pct: 5 }))), 'editing a row on another project is refused');
+        check(refused(() => ST.saveAllocation(Object.assign({}, own, { feeId: 'wg_theirs' }))), 'moving an own row onto another project is refused');
+        check(refused(() => ST.saveAllocation(Object.assign({}, other, { feeId: 'wg_mine' }))), 'pulling another project\'s row onto your own is refused');
+        check(refused(() => ST.deleteAllocation('wg_other')), 'deleting a row on another project is refused');
+        check(refused(() => ST.dismissGap('fee:wg_theirs|open:pm', 'no')), 'dismissing another project\'s contract gap is refused');
+        check(!refused(() => ST.saveAllocation(Object.assign({}, own, { pct: 50 }))), 'editing an own row still works');
+        check(ST.listAllocations().find(a => a.id === 'wg_other').pct === 40, 'the refused edits left the row untouched');
+        check(ST.listAllocations().some(a => a.id === 'wg_other'), 'the refused delete left the row in place');
+        check(!ST.dismissedGaps()['fee:wg_theirs|open:pm'], 'the refused dismiss wrote nothing');
+      } finally { ST.setWriteGuard(null); }
+      check(!refused(() => ST.deleteAllocation('wg_other')), 'with no guard installed, writes behave exactly as before');
+      ST.deleteAllocation('wg_own');
+      return bad.length ? bad.join(' · ') : true;
+    });
     test('Staffing · trail', 'staffing someone onto a project is recorded', () => {
       freshTrail();
       ST.saveAllocation({ id: 'tr_1', personId: 'stp_jane', personName: 'Jane Tester',

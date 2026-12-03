@@ -259,7 +259,9 @@ body.leader-view .admin-only, body.leader-view #fresh-strip, body.leader-view #s
 /* the TEAM view: the module, scoped — the plumbing and the admin tools stay out of sight */
 body.team-view .admin-only, body.team-view #shift-pending-bar, body.team-view .tab-entry[data-tab=sources], body.team-view .tab-mapping, body.team-view .zone-tag, body.team-view #email-clockify, body.team-view #rt-export, body.team-view #rt-import, body.team-view #import-anchor { display:none !important; }
 .leader-tabs .tab.active { border-bottom-color:var(--sav-teal); }
-.tabs[hidden], .view-switch[hidden] { display:none !important; }   /* the author rule above beat the hidden attribute; the classic leader row showed on every view */
+.tabs[hidden], .view-switch[hidden] { display:none !important; }
+.view-switch button[hidden], .view-switch .vs-note[hidden] { display:none !important; }   /* a leader sees Team and My projects, not Leadership */
+body.team-view a[data-goto-tab=sources], body.team-view a[data-goto-tab=mapping] { display:none !important; }   /* links into the admin plumbing, inside the panels */   /* the author rule above beat the hidden attribute; the classic leader row showed on every view */
 /* leader view pieces */
 .lv-head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin:4px 0 14px; }
 .lv-head h2 { font-family:var(--font-display); font-weight:900; font-size:20px; color:var(--sav-navy); margin:2px 0 6px; }
