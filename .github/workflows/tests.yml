@@ -28,3 +28,7 @@ jobs:
         run: node scripts/check-export.mjs
       - name: Page smoke (every page loads without errors)
         run: node scripts/smoke.mjs
+      - name: Box sync (the real adapter against a faked Box)
+        run: node scripts/check-box.mjs
+      - name: Daily Clockify drop
+        run: node scripts/check-daily.mjs

@@ -54,15 +54,17 @@ confidential rate grid (`rates.json`) is pulled from Box only after sign-in and 
   access wall + leader directory
 - `box-adapter.js` — Box OAuth, pull/push with etag concurrency + union merge
   (tombstones + activity), flush-on-hide, rates pull, config
-- `boot.js` — gates each page on auth + data load; runs migrations + tombstone purge
+- `boot.js` — gates each page on auth + data load; runs migrations
 - `sync-status.js` — on-page "Synced to Box" indicator + manual Sync now
 - `nav.js` — shared hamburger nav (admin-aware)
 - `app.js` — calculator engine + UI
 - `intake.js` — Salesforce intake email + drift detection
 - `export-excel.js` — calculator Excel export (setup, matrix, monthly, billing summary)
 - `rates-catalog.js` — rate-grid shell, hydrated from Box `rates.json`
-- `ingest.js`, `import-revenues.js`, `proposal-analytics.js`, `revenue-studio.js`,
-  `bench.js`, `bench-data.js` — page controllers
+- `ingest.js`, `revenue-import.js`, `proposal-analytics.js`, `bench.js`, `bench-data.js`,
+  `projects-index-page.js`, `revenue-projections-page.js`, `revenue-recon-page.js`,
+  `fin-test-page.js`, `confirmed-book-page.js`, `staffing-page.js`, `profitability-page.js`,
+  `smallworks-import.js` — page controllers
 - `styles.css`, `studio.css`
 
 ## `api/` (Vercel serverless)

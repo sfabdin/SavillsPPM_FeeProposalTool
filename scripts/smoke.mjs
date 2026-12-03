@@ -17,10 +17,12 @@ const srv=http.createServer((q,r)=>{const u=decodeURIComponent(q.url.split('?')[
  r.writeHead(200,{'content-type':types[path.extname(f)]||'application/octet-stream'});r.end(fs.readFileSync(f));});
 await new Promise(r=>srv.listen(0,r)); const port=srv.address().port;
 const browser=await chromium.launch();
-const pages=process.argv.slice(2).length?process.argv.slice(2):['Change Log.html','Staffing Matrix.html','Revenue Reconciliation.html','Projects Index.html','Universal Fee Calculator.html','Profitability.html','Executive Reporting.html','Bulk Editor.html','Revenue Projections.html','Data Repair.html','Fee Generator.html','Benchmarking Dashboard.html','Ingestion Studio.html','Proposal Analytics.html','Data Entry Status.html','Rate Grid Reconciliation.html','Import Small Works.html','Getting Started.html','Monthly Confirmed Book.html','Change Log.html'];
+const pages=process.argv.slice(2).length?process.argv.slice(2):['Change Log.html','Staffing Matrix.html','Revenue Reconciliation.html','Projects Index.html','Universal Fee Calculator.html','Profitability.html','Executive Reporting.html','Bulk Editor.html','Revenue Projections.html','Data Repair.html','Fee Generator.html','Benchmarking Dashboard.html','Ingestion Studio.html','Proposal Analytics.html','Data Entry Status.html','Rate Grid Reconciliation.html','Import Small Works.html','Getting Started.html','Monthly Confirmed Book.html','Financial Tracking (TEST).html','Revenue Leader Guide.html','Maintainers Runbook.html','Import Revenues.html','Fee Generator.html'];
 let bad=0;
 for (const p of [...new Set(pages)]){const page=await browser.newPage();const errs=[];
- page.on('pageerror',e=>errs.push('PAGEERROR: '+e.message));page.on('console',m=>{if(m.type()==='error')errs.push('CONSOLE: '+m.text());});
+ page.on('pageerror',e=>errs.push('PAGEERROR: '+e.message));
+ /* a script or stylesheet the page asks for and the server doesn't have (a tag left behind by a rename) */
+ page.on('response',r=>{if(r.status()>=400&&/\.(js|css)(\?|$)/.test(r.url()))errs.push('MISSING: '+r.status()+' '+decodeURIComponent(r.url().split('/').slice(3).join('/')));});page.on('console',m=>{if(m.type()==='error')errs.push('CONSOLE: '+m.text());});
  await page.route('**/box-adapter.js',r=>r.fulfill({contentType:'text/javascript',body:'window.UFC_Box={enabled:false,boot:async()=>({backend:"local"})};'}));
  await page.addInitScript(()=>{localStorage.setItem('ufc_real_identity_v1',JSON.stringify({username:'sabdin@savills.us',name:'Test Admin'}));});
  /* SEED=1 — a small realistic book, a staffing matrix and a week of trail, so
@@ -48,7 +50,7 @@ for (const p of [...new Set(pages)]){const page=await browser.newPage();const er
    localStorage.setItem('savills-ppm-staff-db:v1',JSON.stringify(staff));
  });
  await page.goto(`http://127.0.0.1:${port}/${encodeURIComponent(p)}`);await page.waitForTimeout(1300);
- const real=errs.filter(e=>!/favicon|404|ERR_FILE/i.test(e));
+ const real=errs.filter(e=>/^MISSING/.test(e)||!/favicon|404|ERR_FILE/i.test(e));
  console.log((real.length?'✗':'✓')+' '+p+(real.length?'\n    '+real.slice(0,2).join('\n    '):''));if(real.length)bad++;
  await page.close();}
 await browser.close();srv.close();process.exit(bad?1:0);

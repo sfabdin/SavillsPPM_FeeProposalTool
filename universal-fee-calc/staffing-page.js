@@ -88,7 +88,7 @@
     allocSearch: '', allocStatus: '', allocProject: '',
     projSearch: '', projClient: '',
     pplSearch: '', expandedRoster: new Set(), pplExpandInit: false,
-    varProject: '', varPerson: '', varProjectQ: '', varPersonQ: '', gridMetric: 'plan', varGroup: 'project', varUnit: 'hours', varRate: 'cost', showMacro: true, glossaryOpen: false,
+    varProject: '', varPerson: '', varProjectQ: '', varPersonQ: '', gridMetric: 'plan', varGroup: 'project', varUnit: 'hours', varRate: 'cost', showMacro: true,
     expandedProjects: new Set(),
     clockifyReport: null, clockifyRaw: null,
     editingAlloc: null,
@@ -1402,7 +1402,6 @@
     $$('#p-actuals [data-rate]').forEach(b => b.onclick = () => { state.varRate = b.dataset.rate; renderActuals(); });
     const vsm = $('#var-showmacro'); if (vsm) vsm.onchange = (e) => { state.showMacro = e.target.checked; renderActuals(); };
     $$('#p-actuals [data-goto-tab]').forEach(a => a.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const t = document.querySelector(`#tabs .tab[data-tab="${a.dataset.gotoTab}"]`); if (t) t.click(); });
-    const gl = $('#cmp-glossary'); if (gl) gl.ontoggle = () => { state.glossaryOpen = gl.open; };
     const xa = $('#cmp-expand-all'); if (xa) xa.onclick = () => {
       const ds = $$('#p-actuals details.cmp-card');
       const anyClosed = ds.some(d => !d.open);
@@ -1499,12 +1498,11 @@
     const metaLine = has ? `<div class="meta-line">Loaded <b>${meta.rows}</b> actual rows across <b>${(meta.months || []).length}</b> month(s)${meta.importedAt ? ` · last import ${new Date(meta.importedAt).toLocaleString()}` : ''}. <a href="#" id="clear-actuals">Clear actuals</a></div>` : '';
     return `<div class="import-card">
       <h3>${has ? 'Update actual hours' : 'Load actual hours (Clockify)'}</h3>
-      <p>Three ways in — all the same small, pre-aggregated file (hours by <em>user × project × month</em>), never raw time entries or a live API crawl: <strong>① drop a CSV</strong> exported from Clockify by hand, <strong>② pull via API</strong> (a serverless proxy asks Clockify's Reports API for the aggregated summary — one request), or <strong>③ pull the file from Box</strong> (a scheduled job writes <code>clockify-actuals.csv</code> there). Users match by name, projects by name — anything unmatched is listed so you can fix it at source. Clockify project names that carry a <strong>Salesforce ID</strong> match through it automatically — the most reliable join, immune to renames.</p>
+      <p>Three ways in — all the same small, pre-aggregated file (hours by <em>user × project × month</em>), never raw time entries or a live API crawl: <strong>① drop a CSV</strong> exported from Clockify by hand, <strong>② pull via API</strong> (a serverless proxy asks Clockify's Reports API for the aggregated summary — one request), or <strong>③ the nightly drop</strong> (a scheduled job writes the same file to Box each night, and this page takes it on its own). Users match by name, projects by name — anything unmatched is listed so you can fix it at source. Clockify project names that carry a <strong>Salesforce ID</strong> match through it automatically — the most reliable join, immune to renames.</p>
       ${metaLine}
       <div class="drop" id="drop"><div class="big">Drop Clockify CSV here, or click to choose</div><div class="sm">Detailed report → group by User, or Summary report by User + Project. Needs a duration column and (ideally) a date.</div></div>
       <div class="imp-actions" style="margin-top:12px">
         <button class="btn btn-secondary" id="pull-api">⟳ Pull from Clockify (API)</button>
-        <button class="btn btn-ghost" id="pull-box">Pull file from Box</button>
         <button class="btn btn-ghost" id="retake-drop" title="Forget which nightly drop this book took and commit today's again — it replaces every month the drop covers. The repair when two browsers show different hours.">↻ Re-take today's drop</button>
         <span class="note-txt" id="pull-note">API pull uses the aggregated summary report for the current window — one small request, never raw entries.</span>
       </div>
@@ -1600,16 +1598,6 @@
         state.clockifyReport = S.analyzeClockify(state.clockifyRaw, ms[0]);
         renderSources();
       } catch (e) { setNote('Clockify pull failed: ' + e.message + (String(e.message).includes('configured') || String(e.message).includes('501') ? ' — set CLOCKIFY_API_KEY + CLOCKIFY_WORKSPACE_ID in Vercel.' : ''), true); pa.disabled = false; }
-    };
-    const pb = $('#pull-box');
-    if (pb) pb.onclick = async () => {
-      setNote('Pulling clockify-actuals.csv from Box…'); pb.disabled = true;
-      try {
-        if (!window.UFC_Box || !window.UFC_Box.pullActuals) throw new Error('Box layer not loaded');
-        state.clockifyRaw = await window.UFC_Box.pullActuals();
-        state.clockifyReport = S.analyzeClockify(state.clockifyRaw, months()[0]);
-        renderSources();
-      } catch (e) { setNote('Box pull failed: ' + e.message, true); pb.disabled = false; }
     };
   }
 

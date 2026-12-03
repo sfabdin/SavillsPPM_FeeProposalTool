@@ -399,7 +399,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <div class="mod-top">
 <div class="mod-num">10</div>
 <div class="mod-titles"><div class="mod-kicker">Bandwidth</div><div class="mod-name">Staffing, Bandwidth &amp; Clockify</div></div>
-<span class="mod-status adm">Admin</span>
+<span class="mod-status adm" title="Admins see every team. A revenue leader sees their own team.">Admin · Team view</span>
 </div>
 <div class="mod-body">
 <p class="mod-lede">Who is on what, how loaded they are month by month, and planned hours against Clockify actuals by person and project.</p>
@@ -446,7 +446,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 </a>
 <a class="adm" href="Import Small Works.html">
 <div class="adm-name">Import Small Works</div>
-<p class="adm-desc">Loads the small-works book as <strong>pass-through only</strong> records — contractor WO billed at cost + markup, managed vendor billed as the fee alone.</p>
+<p class="adm-desc">Drop the monthly Excel export of the small-works tracking sheet. Every row is matched to the book by Project ID and <strong>reviewed before anything is written</strong> — contractor WO billed at cost + markup, managed vendor billed as the fee alone.</p>
 <div class="adm-go">Open →</div>
 </a>
 <a class="adm" href="tests.html">
@@ -622,7 +622,7 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 <li>It pulls project meta, phases, discounts and the roster — people, titles, project roles, groups, allocations and rates — and <strong>back-maps each rate to the closest title and tier</strong>.</li>
 <li>Every rate is checked against the grid band <strong>[cost floor ↔ rack]</strong>. Below-floor and out-of-range rows are badged; review and fix inline.</li>
 <li><strong>Create project</strong> saves the record and opens it in the calculator to fine-tune allocations and reconcile to the fee.</li>
-<li>For bulk priming, <strong>Import Revenues</strong> loads the Detailed Revenues sheet (monthly dollars, staffing later) and <strong>Import Small Works</strong> loads the pass-through book.</li>
+<li>For bulk priming, the studio's <strong>bulk mode</strong> (Import Revenues) loads the Detailed Revenues sheet (monthly dollars, staffing later) and <strong>Import Small Works</strong> reconciles the pass-through book against its monthly export.</li>
 </ol>
 <div class="man-tip"><strong>Fee but no roster?</strong> The studio seeds a starter team at grid rates — then use Fit to target in the calculator to land the number.</div>
 </div>

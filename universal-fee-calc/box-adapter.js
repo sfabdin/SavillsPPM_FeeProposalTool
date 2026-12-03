@@ -50,7 +50,6 @@
     dataFileId: '2265137344562',          // projects.json in Box
     ratesFileId: '2269177726984',         // rates.json in Box (the confidential rate grid)
     studioFileId: '2302220793247',        // studio.json in Box (retired Revenue Studio baselines + scenarios; still synced)
-    actualsFileId: '',                    // clockify-actuals.csv in Box — hours by user×project×month. '' = not configured (page falls back to manual drop / API proxy)
     staffFileId: '2364190093321',         // staff.json in Box — the LIVING staffing matrix (allocations + notes + actuals + mappings), shared by all admins
     revenueFileId: '',                    // revenue.json in Box — Revenue Reconciliation's actuals ledger. '' = SELF-CONFIGURING: found by name in the shared folder, created on first run.
     folderId: '387228486391',             // used only to (re)create the file if missing
@@ -75,7 +74,6 @@
     getAccessToken: () => ensureToken(),   // for authed calls to our own /api/* endpoints
     pushNow,         // force an immediate flush
     pullRates,       // fetch the confidential rate grid (post-login only)
-    pullActuals,     // fetch the Clockify actuals CSV (clockify-actuals.csv in Box)
     pullRevenue,     // fetch revenue.json (the reconciliation ledger)
     pullStaff,       // fetch staff.json (staffing matrix + notes + actuals)
     pullStaffIfChanged, // etag-checked pull — null when nothing new
@@ -854,16 +852,6 @@
     });
   }
   Box.syncNow = syncNow;
-
-  // ---- Clockify actuals CSV (SEPARATE small file, written by the scheduled
-  // Clockify pull or dropped into the Box folder by hand). Read-only here. ----
-  async function pullActuals() {
-    const id = BOX_CONFIG.actualsFileId;
-    if (!id || /PASTE/.test(id)) throw new Error('actuals file id not configured — set actualsFileId in box-adapter.js');
-    const res = await boxFetch('/files/' + id + '/content');
-    if (!res.ok) throw new Error('actuals pull failed: ' + res.status);
-    return await res.text();
-  }
 
   // ---- Staffing matrix file (staff.json) — the living strategy doc.
   // Same newest-wins whole-file pattern as studio.json.
