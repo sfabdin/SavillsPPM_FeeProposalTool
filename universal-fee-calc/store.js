@@ -2088,7 +2088,10 @@
       fee = (monthlySeries(p, catalog) || []).reduce((a, s) => a + (s.amount || 0), 0);
     } else {
       const fin = projectFinancials(p, r => getTierRateFromCatalog(r, catalog, p));
-      fee = fin.net || 0; out.fteMonths = fin.fteMonths || 0;
+      // projectFinancials folds the pass-through markup into its net; that markup
+      // is already inside out.pass below, so take it back out here or the index
+      // counts it twice (JPMC 270P 2027: $500,000 billed showed as $707,604).
+      fee = (fin.net || 0) - (fin.passThroughMarkup || 0); out.fteMonths = fin.fteMonths || 0;
     }
     const fs = (p.assumptions && p.assumptions.feeShare) || {};
     const pct = fs.enabled ? (parseFloat(fs.pct) || 0) : 0;
