@@ -2489,13 +2489,18 @@
     if (hit) { MAIL.emailSrc[p.id] = 'clockify'; return String(hit.email).toLowerCase(); }
     const r = S.personEmail(p); MAIL.emailSrc[p.id] = r.source; return r.email;
   }
+  /* Who the Clockify status digest goes to unless someone types otherwise —
+     set by Sarah, 2026-12-03. The field stays editable; nothing sends until Send. */
+  const DIGEST_TO = ['eglatt@savills.us', 'esobel@savills.us', 'jsantoro@savills.us', 'mglatt@savills.us', 'sabdin@savills.us'];
   async function openMailModal() {
     if (!mailSnap()) { toast('No Clockify hours loaded yet — pull them in Data Sources first.'); return; }
     const ov = $('#mail-modal'); ov.classList.add('open');
     _year = null;
     MAIL.tab = 'digest';
-    MAIL.to = MAIL.to || (STORE.adminEmails ? STORE.adminEmails().join('; ') : '');
-    MAIL.cc = MAIL.cc || (STORE.bookWatcherEmails ? STORE.bookWatcherEmails().join('; ') : '');   // Emily Glatt, Emily Sobel, Jeff Santoro — not the sender
+    MAIL.to = MAIL.to || DIGEST_TO.join('; ');
+    // Cc the book watchers who are not already in To, so nobody gets it twice
+    const inTo = new Set(splitAddrs(MAIL.to).map(a => a.toLowerCase()));
+    MAIL.cc = MAIL.cc || (STORE.bookWatcherEmails ? STORE.bookWatcherEmails().filter(a => !inTo.has(String(a).toLowerCase())).join('; ') : '');
     renderMailModal();
     if (!(state.clockifyUsers || []).length) { try { await pullClockifyNames(); } catch (e) {} renderMailModal(); }
   }
