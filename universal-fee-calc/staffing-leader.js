@@ -121,7 +121,12 @@
     $$('.lv-row', host).forEach(tr => tr.onclick = (e) => { if (e.target.closest('a')) return; const id = tr.dataset.open; if (L.open.has(id)) L.open.delete(id); else L.open.add(id); renderTime(sc, host); });
     const sb = $('#lv-search', host); if (sb) sb.oninput = (e) => { L.search = e.target.value; const pos = e.target.selectionStart; renderTime(sc, host); const el = $('#lv-search', host); if (el) { el.focus(); el.setSelectionRange(pos, pos); } };
     const xb = $('#lv-xlsx', host); if (xb) xb.onclick = () => exportExcel(sc, rows, months).catch(e => toast('Excel export failed — ' + (e.message || e)));
-    $$('[data-ltab]', host).forEach(a => a.onclick = (e) => { e.preventDefault(); H().setLeaderTab && H().setLeaderTab(a.dataset.ltab); });
+    $$('[data-ltab]', host).forEach(a => a.onclick = (e) => {
+      e.preventDefault();
+      // inside the team view's Tracking tile, a link to Mapping or My allocations opens the My projects view on that tab
+      if (host.id === 'p-timeplan' && H().openMyProjects) { H().openMyProjects(a.dataset.ltab); return; }
+      H().setLeaderTab && H().setLeaderTab(a.dataset.ltab);
+    });
   }
   function detailHtml(r, months) {
     const st = S(); const now = st.currentYM();
@@ -274,5 +279,7 @@
     if (L.tab === 'time') renderTime(sc, host); else if (L.tab === 'allocs') renderAllocs(sc, host); else renderMapping(sc, host);
     return sc;
   }
-  window.UFC_StaffLeader = { scope, render, timeRows, allowedProject, exportExcel, state: L };
+  /** Time vs Plan drawn into any panel — the team view's Tracking tile uses it. Same rows, same Excel. */
+  function renderTimeInto(host, user) { if (host) renderTime(scope(user), host); }
+  window.UFC_StaffLeader = { scope, render, renderTimeInto, timeRows, allowedProject, exportExcel, state: L };
 })();
