@@ -214,7 +214,7 @@
     document.body.classList.toggle('leader-view', leader);
     document.body.classList.toggle('team-view', team);
     if (team) { const sc = teamFor(); S.setViewTeam(sc ? sc.people : []); S.setViewProjects(sc ? sc.projects : []); if (/^(sources|mapping)$/.test(state.tab)) state.tab = 'allocations'; }
-    else { S.setViewTeam(null); S.setViewProjects(null); }
+    else { S.setViewTeam(null); S.setViewProjects(null); if (state.tab === 'timeplan') state.tab = 'actuals'; }
     const sw = $('#view-switch'); if (sw) {
       const admin = staffAccessOk();
       sw.hidden = !(admin || (teamFor() && leaderCapable()));   // a leader with both views gets the two-way switch
@@ -239,6 +239,13 @@
       applyView(); renderAll();
     });
     $$('#leader-tabs .tab').forEach(t => t.onclick = () => setLeaderTab(t.dataset.ltab));
+  }
+  /** From the team view's Time vs Plan: jump to My projects on a given tab (Mapping, My allocations). */
+  function openMyProjects(tab) {
+    if (!leaderCapable() && !staffAccessOk()) return;
+    viewMode = 'leader';
+    try { localStorage.setItem(staffAccessOk() ? VIEW_KEY : LEADER_VIEW_KEY, 'leader'); } catch (e) {}
+    applyView(); setLeaderTab(tab || 'time');
   }
   function setLeaderTab(name) {
     state.leaderTab = name || 'time';
@@ -270,6 +277,7 @@
     if (!t) return;
     // Data Sources and Mapping are the admin plumbing: the team view hides their
     // tabs, and a link inside a panel must not open them either.
+    if (name === 'timeplan' && viewMode !== 'team') return setTab('actuals');   // the leader's own-projects view lives in the team view only
     if (viewMode === 'team' && /^(sources|mapping)$/.test(name)) { UFC_UI.toast('Data Sources and Mapping are kept by the admins. For your own projects\' Clockify mapping, switch to My projects.'); return; }
     state.tab = name;
     $$('#tabs .tab').forEach(x => x.classList.toggle('active', x === t));
@@ -1131,6 +1139,8 @@
     const cat = window.RATES_CATALOG;
     const canDollars = !!(cat && cat.hydrated);
     const dollars = state.varUnit === 'dollars' && canDollars;
+    const mineOnly = dollars && viewMode === 'team' && !adminHere();
+    const ownsProjectRef = (ref) => { const pL = S.projectLabel(ref); return !!(pL.feeId && ownsFee(pL.feeId)); };
     /* Two ways to price the hours in dollars mode, both against ② Savills
        revenue (the fee less the fee share): at each person's internal COST
        rate — did we make money — or at the CONTRACTED rate their title bills
@@ -1177,6 +1187,9 @@
       // A Clockify project nothing in the fee tool claims is not a project to
       // compare against — it lives on the Mapping tab until someone maps it.
       rows = rows.filter(r => !r.unmapped);
+      // A revenue leader's team view: dollars only for the projects they own.
+      // Another leader's project their people are on stays in Hours, never priced.
+      if (mineOnly) rows = rows.filter(r => ownsProjectRef(r.project));
       // Type-to-search narrows live; Enter (or a pick from the list) locks it as a chip.
       const pq = String(state.varProjectQ || '').trim().toLowerCase(), qq = String(state.varPersonQ || '').trim().toLowerCase();
       // every word typed has to appear somewhere — "fanatics mir" finds "Fanatics — Miramar Commerce Warehouse"
@@ -1211,6 +1224,7 @@
         let univ = []; try { univ = S.revenueUniverse(ms); } catch (e) { console.warn('revenue universe', e); }
         univ.forEach(u => {
           if (byProj[u.label]) return;
+          if (mineOnly && !ownsFee(u.feeId)) return;
           if (projFilter && S.rollKey(S.keyForRef(projFilter)) !== u.key) return;
           if (pq && !hasAll(u.label + ' ' + (u.client || ''), pq)) return;
           byProj[u.label] = []; unstaffed.add(u.label);
@@ -1267,6 +1281,7 @@
         </div>
         ${findProject}${findPerson}
         ${canDollars ? `<div class="seg-toggle" role="group" aria-label="Units" title="Hours, or the same hours priced at each person’s cost rate against the contracted fee"><button type="button" class="seg-btn ${!dollars ? 'active' : ''}" data-unit="hours">Hours</button><button type="button" class="seg-btn ${dollars ? 'active' : ''}" data-unit="dollars">$ vs Savills revenue</button></div>` : ''}
+        ${mineOnly ? `<span class="note-txt" style="font-weight:700">Dollars cover only the projects you lead. Other projects your people are on stay in Hours.</span>` : ''}
         ${dollars ? `<div class="seg-toggle" role="group" aria-label="Rate basis" title="Price the logged hours at each person’s internal cost rate (margin), or at the rate their title bills at on the project (realization)"><button type="button" class="seg-btn ${!atContract ? 'active' : ''}" data-rate="cost">At cost rate</button><button type="button" class="seg-btn ${atContract ? 'active' : ''}" data-rate="contract">At contracted rate</button></div>` : ''}
         ${!byPerson ? `<label class="chk" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px"><input type="checkbox" id="var-showmacro" ${state.showMacro ? 'checked' : ''}> Include Macro / Time Off</label>` : ''}
         <button type="button" class="seg-btn" id="cmp-expand-all" style="border:1px solid rgba(37,39,58,0.25)">Expand all</button>
@@ -3123,6 +3138,7 @@
       else if (state.tab === 'mapping') renderMapping();
       else if (state.tab === 'insights') renderInsights();
       else if (state.tab === 'compliance') renderCompliance();
+      else if (state.tab === 'timeplan') { const Lm = LEADER(); if (Lm && Lm.renderTimeInto) Lm.renderTimeInto($('#p-timeplan')); }
       else if (state.tab === 'sources') renderSources();
       restore();
     } catch (e) {
@@ -3191,7 +3207,7 @@
     const onRefused = (err, ev) => { if (err && err.writeGuard) { try { UFC_UI.toast(err.message); } catch (e2) {} if (ev && ev.preventDefault) ev.preventDefault(); } };
     window.addEventListener('error', (ev) => onRefused(ev.error, ev));
     window.addEventListener('unhandledrejection', (ev) => onRefused(ev.reason, ev));
-    window.__UFC_STAFF_HOOKS__ = { months, openAllocModal, renderAll, setLeaderTab, setTab, state, viewMode: () => viewMode, teamFor, hrsMode, allocU, personHrs };
+    window.__UFC_STAFF_HOOKS__ = { months, openAllocModal, renderAll, setLeaderTab, setTab, openMyProjects, state, viewMode: () => viewMode, teamFor, hrsMode, allocU, personHrs };
     wireMatrixImport();
     wireStaffSync().then(() => {
       buildWindowOptions();
