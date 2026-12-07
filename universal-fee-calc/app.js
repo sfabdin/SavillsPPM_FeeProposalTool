@@ -2608,6 +2608,7 @@
     return cols;
   }
   function renderMatrix() {
+    syncUnitToggle(); renderHrsHint();   // a project just loaded may carry its own unit
     const tbody = $('#matrix-tbody');
     const thead = $('#matrix-thead');
     if (!state.roles.length) {
@@ -2764,22 +2765,30 @@
     }));
   }
 
+  /** Light the toggle button for the unit the matrix is really in. The unit
+      comes from the PROJECT (assumptions.allocUnit) once one is open, so the
+      buttons must follow every load and render. Lit once at boot, they kept
+      this browser's last choice, showed "% FTE" over a grid in hours, and a
+      click on "Hours" then did nothing because the grid was already in hours. */
+  function syncUnitToggle() {
+    const wrap = $('#unit-toggle'); if (!wrap) return;
+    const u = matrixUnit();
+    $$('.unit-opt', wrap).forEach(b => { const on = b.dataset.unit === u; b.classList.toggle('is-active', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+  }
   /** Wire the % FTE ↔ Hours unit toggle (once, on boot). */
   function wireUnitToggle() {
     const wrap = $('#unit-toggle');
     if (!wrap) return;
     $$('.unit-opt', wrap).forEach(btn => {
-      btn.classList.toggle('is-active', btn.dataset.unit === matrixUnit());
       btn.addEventListener('click', () => {
-        if (matrixUnit() === btn.dataset.unit) return;
+        if (matrixUnit() === btn.dataset.unit) { syncUnitToggle(); return; }
         matrixUnitPref = btn.dataset.unit;
         state.assumptions.allocUnit = btn.dataset.unit;      // saved with the project
         try { localStorage.setItem('ufc_matrix_unit', matrixUnitPref); } catch (e) {}
-        $$('.unit-opt', wrap).forEach(b => b.classList.toggle('is-active', b.dataset.unit === matrixUnit()));
-        renderHrsHint(); renderMatrix(); markDirty();
+        syncUnitToggle(); renderHrsHint(); renderMatrix(); markDirty();
       });
     });
-    renderHrsHint();
+    syncUnitToggle(); renderHrsHint();
   }
 
   /** Recompute the editable matrix's derived cells (role totals + all
