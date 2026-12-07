@@ -60,12 +60,25 @@ export async function projectsCsv({ key, ws, fetch: fetchFn = fetch }) {
 
 /** Per-user entry-timeliness aggregates for a date range (creation time is
     decoded from each entry's MongoDB ObjectID, vs the day the work happened). */
-export async function latenessCsv({ key, ws, start, end, fetch: fetchFn = fetch, maxPages = 25 }) {
+/* Pages are fetched a few at a time, not one after another: in December 2026
+   the serial walk grew past 37 s and took the whole daily pull over Vercel's
+   60 s limit, so no drop was written for days. `deadline` (epoch ms) stops
+   it cleanly: a walk that cannot finish throws rather than return stats
+   built from part of the entries, and the caller keeps the last good set. */
+export async function latenessCsv({ key, ws, start, end, fetch: fetchFn = fetch, maxPages = 25, concurrency = 4, deadline = 0 }) {
   const agg = {};
-  let page = 1;
-  while (page <= maxPages) {
-    const data = await report(fetchFn, ws, key, 'detailed', { dateRangeStart: start + 'T00:00:00.000', dateRangeEnd: end + 'T23:59:59.999', detailedFilter: { page, pageSize: 1000 }, exportType: 'JSON' });
-    const entries = data.timeentries || [];
+  const getPage = (page) => report(fetchFn, ws, key, 'detailed', { dateRangeStart: start + 'T00:00:00.000', dateRangeEnd: end + 'T23:59:59.999', detailedFilter: { page, pageSize: 1000 }, exportType: 'JSON' });
+  const pages = [];
+  let next = 1, done = false;
+  while (!done && next <= maxPages) {
+    if (deadline && Date.now() > deadline) throw new Error('lateness walk ran out of time after ' + (next - 1) + ' pages');
+    const batch = [];
+    for (let i = 0; i < concurrency && next <= maxPages; i++) batch.push(next++);
+    const got = await Promise.all(batch.map(getPage));
+    // in page order, and nothing after the first short page (the end of the report)
+    for (const d of got) { const e = d.timeentries || []; if (e.length) pages.push(e); if (e.length < 1000) { done = true; break; } }
+  }
+  pages.forEach(entries => {
     entries.forEach(t => {
       const id = t._id || t.id || '';
       const startIso = t.timeInterval && t.timeInterval.start; if (!startIso || id.length < 8) return;
@@ -82,9 +95,7 @@ export async function latenessCsv({ key, ws, start, end, fetch: fetchFn = fetch,
       if (enteredDate > a.lastEntered) a.lastEntered = enteredDate;
       if (lagDays <= 3) a.within3++; if (lagDays <= 7) a.within7++;
     });
-    if (entries.length < 1000) break;
-    page++;
-  }
+  });
   const csv = 'User,Month,Entries,Hours,AvgLagDays,MaxLagDays,PctWithin3d,PctWithin7d,LastWorked,LastEntered\n'
     + Object.values(agg).map(a => [a.user, a.ym, a.entries, Math.round(a.hours * 10) / 10, Math.round(a.lagSum / a.entries * 10) / 10, Math.round(a.lagMax), Math.round(a.within3 / a.entries * 100), Math.round(a.within7 / a.entries * 100), a.lastWorked, a.lastEntered].map(csvCell).join(',')).join('\n');
   return { rows: Object.values(agg).length, csv };
@@ -130,7 +141,7 @@ export async function actualsCsv({ key, ws, start, end, fetch: fetchFn = fetch }
     `now` is injectable for tests. Actuals cover the last 13 months, lateness
     the last 6 — the windows the page pulls by hand, bounded so the job
     finishes well inside a serverless minute. */
-export async function buildDrop({ key, ws, fetch: fetchFn = fetch, now = new Date() }) {
+export async function buildDrop({ key, ws, fetch: fetchFn = fetch, now = new Date(), budgetMs = 42000 }) {
   const y = now.getUTCFullYear(), m = now.getUTCMonth();   // 0-based
   const first = (yy, mm) => new Date(Date.UTC(yy, mm, 1)).toISOString().slice(0, 10);
   const last = (yy, mm) => new Date(Date.UTC(yy, mm + 1, 0)).toISOString().slice(0, 10);
@@ -138,11 +149,17 @@ export async function buildDrop({ key, ws, fetch: fetchFn = fetch, now = new Dat
   const lStart = first(y, m - 5), lEnd = now.toISOString().slice(0, 10);
   const t0 = Date.now(); const timing = {};
   const step = async (name, fn) => { const s = Date.now(); const r = await fn(); timing[name] = Date.now() - s; return r; };
-  const actuals = await step('actuals', () => actualsCsv({ key, ws, start: aStart, end: aEnd, fetch: fetchFn }));
-  const users = await step('users', () => usersCsv({ key, ws, fetch: fetchFn }));
-  const projects = await step('projects', () => projectsCsv({ key, ws, fetch: fetchFn }));
-  let lateness = null, latenessError = '';
-  try { lateness = await step('lateness', () => latenessCsv({ key, ws, start: lStart, end: lEnd, fetch: fetchFn, maxPages: 12 })); } catch (e) { latenessError = String(e && e.message || e); }
+  /* All four at once. Hours, users and projects are what the drop is for;
+     lateness is a bonus with its own deadline, so it can never again take
+     the function past Vercel's 60 s and lose the hours with it. */
+  const lateDeadline = (budgetMs > 0 ? t0 + budgetMs : 0);
+  const [actuals, users, projects, late] = await Promise.all([
+    step('actuals', () => actualsCsv({ key, ws, start: aStart, end: aEnd, fetch: fetchFn })),
+    step('users', () => usersCsv({ key, ws, fetch: fetchFn })),
+    step('projects', () => projectsCsv({ key, ws, fetch: fetchFn })),
+    step('lateness', () => latenessCsv({ key, ws, start: lStart, end: lEnd, fetch: fetchFn, maxPages: 12, deadline: lateDeadline }).then(v => ({ v }), e => ({ e }))),
+  ]);
+  const lateness = late.v || null, latenessError = late.e ? String(late.e && late.e.message || late.e) : '';
   return {
     version: 1, pulledAt: now.toISOString(), elapsedMs: Date.now() - t0, timing,
     actuals: { start: aStart, end: aEnd, rows: actuals.rows, csv: actuals.csv },

@@ -35,6 +35,20 @@ ck('drop: 13 months of actuals ending this month, 6 of lateness ending today', d
 ck('drop: stamped, with every part and its timing', drop.pulledAt === '2026-10-28T10:00:00.000Z' && drop.users.count === 1 && drop.projects.count === 2 && ['actuals', 'users', 'projects', 'lateness'].every(k => k in drop.timing));
 const lateFail = await buildDrop({ key: 'k', ws: 'w', now: new Date('2026-10-28T10:00:00Z'), fetch: async (url, o) => /detailed/.test(url) ? { ok: false, status: 500, text: async () => 'boom' } : fakeFetch(url, o) });
 ck('a lateness failure does not sink the drop', lateFail.actuals.rows === 2 && /clockify 500/.test(lateFail.lateness.error || ''), JSON.stringify(lateFail.lateness));
+// December 2026: the serial lateness walk took the whole pull past Vercel's 60 s.
+{
+  const full = Array.from({ length: 1000 }, () => ({ _id: oid(new Date('2026-10-09T12:00:00Z')), userName: 'Ada Lovelace', timeInterval: { start: '2026-10-07T09:00:00Z', duration: 360 } }));
+  let inFlight = 0, peak = 0, asked = [];
+  const paged = async (url, o) => { if (!/detailed/.test(url)) return fakeFetch(url, o); const pg = JSON.parse(o.body).detailedFilter.page; asked.push(pg); inFlight++; peak = Math.max(peak, inFlight); await new Promise(r => setTimeout(r, 20)); inFlight--; return json({ timeentries: pg <= 5 ? full : pg === 6 ? full.slice(0, 10) : [] }); };
+  const lp = await latenessCsv({ key: 'k', ws: 'w', start: '2026-10-01', end: '2026-10-31', fetch: paged });
+  ck('lateness: pages fetched several at a time, counted once, nothing after the last page', peak > 1 && /Ada Lovelace,2026-10,5010,/.test(lp.csv), 'peak ' + peak + ' · ' + lp.csv.split('\n')[1]);
+  let threw = '';
+  try { await latenessCsv({ key: 'k', ws: 'w', start: '2026-10-01', end: '2026-10-31', fetch: paged, deadline: Date.now() - 1 }); } catch (e) { threw = e.message; }
+  ck('lateness: past its deadline it throws instead of returning part of the entries', /ran out of time/.test(threw), threw);
+  const slow = async (url, o) => /detailed/.test(url) ? (await new Promise(r => setTimeout(r, 30)), json({ timeentries: full })) : fakeFetch(url, o);
+  const d2 = await buildDrop({ key: 'k', ws: 'w', fetch: slow, now: new Date('2026-10-28T10:00:00Z'), budgetMs: 50 });
+  ck('drop: a lateness walk that runs out of budget leaves the hours intact', d2.actuals.rows === 2 && d2.users.count === 1 && /ran out of time/.test(d2.lateness.error || ''), JSON.stringify(d2.lateness).slice(0, 120));
+}
 // the handler's gate
 const res = () => { const r = { code: 0, body: null, headers: {} }; r.status = (c) => { r.code = c; return r; }; r.json = (b) => { r.body = b; return r; }; r.setHeader = () => {}; return r; };
 process.env.CRON_SECRET = 's3cret';
