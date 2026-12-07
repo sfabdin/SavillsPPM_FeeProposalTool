@@ -890,6 +890,7 @@
     const rImp = (remote.meta || {}).clockifyImportedAt || '', lImp = (local.meta || {}).clockifyImportedAt || '';
     const actualsFrom = lImp > rImp ? local : remote;
     out.actuals = Object.assign({}, actualsFrom.actuals || {});
+    out.actualsSkipped = Object.assign({}, actualsFrom.actualsSkipped || {});   // the same import's left-out hours travel with it
     // hours left under a person merged away (Data Repair, mergePeople) belong to nobody the views can show
     const mergedAway = Object.assign({}, (remote.meta || {}).mergedPeople || {}, (local.meta || {}).mergedPeople || {});
     Object.keys(out.actuals).forEach(k => { const pid = k.split('|')[0]; if (mergedAway[pid] || tombs['person:' + pid]) { const to = mergedAway[pid] && mergedAway[pid].into; if (to && out.people[to]) { const nk2 = to + k.slice(pid.length); out.actuals[nk2] = Math.round(((out.actuals[nk2] || 0) + out.actuals[k]) * 10) / 10; } delete out.actuals[k]; } });
@@ -1390,7 +1391,10 @@
   let _ckCache = null, _ckFee = null;
   function resolveClockify(ckName) {
     const k = nkey(ckName); if (!k) return null;
-    if (!_ckCache || _ckFee !== feeIndex()) { _ckCache = new Map(); _actIdx = null; _tlCache = null; _ckFee = feeIndex(); }
+    // read the index FIRST: feeIndex() clears _ckCache when the book moved, and
+    // calling it after the new Map was made threw away the cache it just built
+    const fi = feeIndex();
+    if (!_ckCache || _ckFee !== fi) { _ckCache = new Map(); _actIdx = null; _tlCache = null; _ckFee = fi; }
     if (_ckCache.has(k)) return _ckCache.get(k);
     let out = null;
     const m = ((readDb().mappings || {}).clockify || {})[k];
@@ -1945,6 +1949,7 @@
     const agg = {}; // key personId|project|ym -> hours
     const unmatchedUsers = {}, unmatchedProjects = {}, monthsSeen = new Set();
     const matchDetail = {};   // clockify name -> {to, via, hours}
+    const skipped = {};       // '<clockify login>|<project>|<ym>' -> hours of a login that lands on nobody (ignored or unmatched)
     const db = readDb();
     let totalHours = 0, rowCount = 0, sfHits = 0;
     rows.forEach(r => {
@@ -1956,12 +1961,17 @@
       const maps = db.mappings || { users: {}, clockify: {} };
       const uMap = maps.users[nkey(uname)];
       const pRes = resolveClockify(proj);
-      if (uMap === '__ignore__' || (pRes && pRes.ignore)) return;
+      if (pRes && pRes.ignore) return;
+      /* An ignored LOGIN still has its hours kept aside (skipped, below), so
+         the Mapping tab can show who is being left out and how much, and so
+         un-ignoring someone lands their hours at once. December 2026:
+         Christine Freed's login sat on Ignore for weeks and nothing said so. */
+      if (uMap === '__ignore__') { if (uname) { const sk = uname + '|' + proj + '|' + ym; skipped[sk] = (skipped[sk] || 0) + hrs; } return; }
       monthsSeen.add(ym);
       // match person: saved mapping → name match (exclusions block the fuzzy path)
       let person = (uMap && db.people[uMap]) ? db.people[uMap] : Object.values(db.people).find(p => namesMatch(p.name, uname) && !((maps.userX || {})[nkey(uname)] || []).includes(p.id));
       const personId = person ? person.id : ('unmatched:' + nkey(uname));
-      if (!person) unmatchedUsers[uname] = (unmatchedUsers[uname] || 0) + hrs;
+      if (!person) { unmatchedUsers[uname] = (unmatchedUsers[uname] || 0) + hrs; if (uname) { const sk = uname + '|' + proj + '|' + ym; skipped[sk] = (skipped[sk] || 0) + hrs; } }
       if (person && cTitle && r[cTitle] && !titles[personId]) titles[personId] = String(r[cTitle]).trim();
       if (person && cLast && /^\d{4}-\d{2}-\d{2}$/.test(String(r[cLast] || '').trim())) { const d = String(r[cLast]).trim(); if (!lastWorked[personId] || d > lastWorked[personId]) lastWorked[personId] = d; }
       // A detailed export carries a real day per row; that is a last-worked day too.
@@ -1978,7 +1988,7 @@
       totalHours += hrs; rowCount++;
     });
     return {
-      ok: true, agg, totalHours: Math.round(totalHours * 10) / 10, rowCount, sfHits, titles, lastWorked,
+      ok: true, agg, skipped, totalHours: Math.round(totalHours * 10) / 10, rowCount, sfHits, titles, lastWorked,
       matchDetail: Object.entries(matchDetail).map(([from, d]) => ({ from, to: d.to, via: d.via, hours: Math.round(d.hours * 10) / 10 })).sort((a, b) => b.hours - a.hours),
       months: [...monthsSeen].sort(),
       matchedUsers: Object.keys(db.people).length,
@@ -1994,10 +2004,13 @@
   function commitClockify(report, mode) {
     if (!report || !report.ok) return null;
     const db = readDb();
+    db.actualsSkipped = db.actualsSkipped || {};
     if (mode === 'replace') {
       const set = new Set(report.months);
       Object.keys(db.actuals).forEach(k => { const ym = k.split('|')[2]; if (set.has(ym)) delete db.actuals[k]; });
+      Object.keys(db.actualsSkipped).forEach(k => { if (set.has(k.slice(k.lastIndexOf('|') + 1))) delete db.actualsSkipped[k]; });
     }
+    Object.entries(report.skipped || {}).forEach(([k, hrs]) => { db.actualsSkipped[k] = Math.round(((mode === 'merge' ? (db.actualsSkipped[k] || 0) : 0) + hrs) * 10) / 10; });
     let written = 0, skipped = 0;
     Object.entries(report.agg).forEach(([k, hrs]) => {
       if (k.startsWith('unmatched:')) { skipped++; return; }
@@ -2025,7 +2038,7 @@
   function clearActuals() {
     const db = readDb();
     const had = Object.keys(db.actuals || {}).length;
-    db.actuals = {}; delete db.meta.clockifyImportedAt; delete db.meta.clockifyMonths;
+    db.actuals = {}; db.actualsSkipped = {}; delete db.meta.clockifyImportedAt; delete db.meta.clockifyMonths;
     writeDb(db);
     logStaff('staff-actuals-clear', { cleared: had });
   }
@@ -2850,9 +2863,47 @@
     const db = readDb(); db.mappings = db.mappings || { users: {}, clockify: {} };
     const was = db.mappings.users[nkey(clockifyName)] || null;
     if (personId) db.mappings.users[nkey(clockifyName)] = personId; else delete db.mappings.users[nkey(clockifyName)];
+    /* BACKFILL NOW. The last import kept this login's hours aside if it
+       landed on nobody (ignored or unmatched); mapping it to a person moves
+       them onto that person straight away, instead of the page reading zero
+       until the next pull. The import stamp moves with it, so this copy
+       wins the "newer import" rule when two copies of staff.json merge. */
+    let backfilled = 0;
+    if (personId && personId !== '__ignore__' && db.people[personId]) {
+      const k0 = nkey(clockifyName);
+      Object.keys(db.actualsSkipped || {}).forEach(k => {
+        const i1 = k.indexOf('|'); if (nkey(k.slice(0, i1)) !== k0) return;
+        const nk2 = personId + k.slice(i1);
+        db.actuals[nk2] = Math.round(((db.actuals[nk2] || 0) + db.actualsSkipped[k]) * 10) / 10;
+        backfilled += db.actualsSkipped[k]; delete db.actualsSkipped[k];
+      });
+      if (backfilled) db.meta.clockifyImportedAt = new Date().toISOString();
+    }
     writeDb(db);
     logStaff('staff-map', { kind: 'person', key: clockifyName,
-      from: was && (db.people[was] || {}).name || was, to: personId && (db.people[personId] || {}).name || personId });
+      from: was && (db.people[was] || {}).name || was, to: personId && (db.people[personId] || {}).name || personId, backfilled: Math.round(backfilled * 10) / 10 });
+    return { backfilled: Math.round(backfilled * 10) / 10 };
+  }
+  /** Clockify logins whose hours the last import left out — ignored, or
+      matching no one on the roster — with their hours, latest month, and
+      the roster person an ignored login looks like (an Ignore that should
+      not be there). Biggest first. */
+  function skippedLogins() {
+    const db = readDb(); const um = (db.mappings || {}).users || {};
+    const by = {};
+    Object.entries(db.actualsSkipped || {}).forEach(([k, h]) => {
+      const i1 = k.indexOf('|'), i2 = k.lastIndexOf('|');
+      const name = k.slice(0, i1), ym = k.slice(i2 + 1), nk2 = nkey(name);
+      const o = by[nk2] || (by[nk2] = { name, hours: 0, lastYm: '', byMonth: {} });
+      o.hours += h; o.byMonth[ym] = (o.byMonth[ym] || 0) + h; if (ym > o.lastYm) o.lastYm = ym;
+    });
+    const people = Object.values(db.people || {}).filter(p => !isPlaceholderPerson(p));
+    return Object.entries(by).map(([nk2, o]) => {
+      const m = um[nk2];
+      const reason = m === '__ignore__' ? 'ignored' : (m && db.people[m]) ? 'mapped' : 'unmatched';
+      const look = people.find(p => namesMatch(p.name, o.name) || (p.email && /@/.test(o.name) && nkey(p.email) === nk2));
+      return { name: o.name, reason, hours: Math.round(o.hours * 10) / 10, lastYm: o.lastYm, byMonth: o.byMonth, looksLike: look ? { id: look.id, name: look.name } : null };
+    }).filter(r => r.reason !== 'mapped' && r.hours > 0).sort((a, b) => b.hours - a.hours);
   }
   /** Explicit "this Clockify user is NOT this person" — blocks the fuzzy match. */
   function setUserExclusion(clockifyName, personId, on) {
@@ -3637,7 +3688,7 @@
     getMappings, setUserMapping, setProjectMapping, setTitleMapping, setPersonAlias, personForContractName, tokenScore,
     clockifyDropAt, markClockifyDrop, resetClockifyDrop,
     titleFamily, costRateForTitle, personCostRate, contractRates, personContractRate, behindMonths, isBehind, missingCost, projectLabel, projectLabelText, allocContractDrift, macroHours, isMacroProject, isTimeOffProject, isLeaveProject, leaveStatus, profitability,
-    setLateness, getLateness, setUserExclusion, userExcluded, applyClockifyTitles, personEmail, setPersonEmail,
+    setLateness, getLateness, setUserExclusion, userExcluded, skippedLogins, applyClockifyTitles, personEmail, setPersonEmail,
     parseCsvRows: parseCsv,
     // helpers
     namesMatch, cleanName, isNewHireName, allocEnd, clampPct,

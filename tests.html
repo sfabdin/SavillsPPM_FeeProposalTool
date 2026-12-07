@@ -2662,6 +2662,39 @@
       return eq(before, 0, 'and that prior value was zero');
     });
 
+    test('Staffing', 'an ignored Clockify login keeps its hours aside, is listed as looking like a roster person, and mapping it lands the hours at once', () => {
+      ST.setUserMapping('Jane Q Tester', '__ignore__');
+      const rep = ST.analyzeClockify('User,Project,Time (h),Start Date\nJane Q Tester,Tower Alpha,7,2026-07-08\nJane Q Tester,Tower Alpha,5,2026-08-08\n', '2026-07');
+      if (rep.error) return 'analyze failed: ' + rep.error;
+      ST.commitClockify(rep, 'replace');
+      const r0 = eq(ST.actualHours('stp_jane', 'Tower Alpha', '2026-07'), 0, 'ignored: nothing lands'); if (r0 !== true) return r0;
+      const sk = ST.skippedLogins().find(u => u.name === 'Jane Q Tester');
+      if (!sk) return 'ignored login not listed as left out';
+      const r1 = eq(sk.hours, 12, 'its hours are counted'); if (r1 !== true) return r1;
+      if (sk.reason !== 'ignored') return 'reason should be ignored, got ' + sk.reason;
+      if (!sk.looksLike || sk.looksLike.id !== 'stp_jane') return 'should look like Jane Tester, got ' + JSON.stringify(sk.looksLike);
+      const res = ST.setUserMapping('Jane Q Tester', 'stp_jane');
+      const r2 = eq(res.backfilled, 12, 'mapping reports the backfill'); if (r2 !== true) return r2;
+      const r3 = eq(ST.actualHours('stp_jane', 'Tower Alpha', '2026-08'), 5, 'August landed without a re-pull'); if (r3 !== true) return r3;
+      return eq(ST.skippedLogins().some(u => u.name === 'Jane Q Tester'), false, 'no longer listed once mapped');
+    });
+
+    test('Staffing', 'an unmatched login is listed as left out, and a replace import drops the set-aside hours for the months it covers', () => {
+      const rep = ST.analyzeClockify('User,Project,Time (h),Start Date\nZed Nobodyhere,Tower Alpha,9,2026-10-03\n', '2026-10');
+      ST.commitClockify(rep, 'replace');
+      const sk = ST.skippedLogins().find(u => u.name === 'Zed Nobodyhere');
+      if (!sk || sk.reason !== 'unmatched' || sk.hours !== 9) return 'unmatched login not listed: ' + JSON.stringify(sk);
+      ST.commitClockify(ST.analyzeClockify('User,Project,Time (h),Start Date\nJane Tester,Tower Alpha,1,2026-10-03\n', '2026-10'), 'replace');
+      return eq(ST.skippedLogins().some(u => u.name === 'Zed Nobodyhere'), false, 'October re-imported without Zed: his set-aside hours go too');
+    });
+
+    test('Staffing', 'merging two copies of staff.json: the set-aside hours travel with the newer import', () => {
+      const remote = { people: {}, allocations: [], actuals: { 'a|P|2026-01': 1 }, actualsSkipped: { 'Old Login|P|2026-01': 4 }, mappings: { users: {}, clockify: {} }, meta: { clockifyImportedAt: '2026-12-01T00:00:00Z' } };
+      const local = { people: {}, allocations: [], actuals: { 'a|P|2026-01': 2 }, actualsSkipped: { 'New Login|P|2026-01': 6 }, mappings: { users: {}, clockify: {} }, meta: { clockifyImportedAt: '2026-12-02T00:00:00Z' } };
+      const out = ST.mergeStaffDb(remote, local);
+      return eq(JSON.stringify(out.actualsSkipped), JSON.stringify({ 'New Login|P|2026-01': 6 }), 'local is newer, so its set-aside hours win');
+    });
+
     // A fee-tool project the bridge functions can resolve. Saved through the
     // normal store path, then the fee cache is told the project list changed.
     const feeP = S.saveProject(base({
