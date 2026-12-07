@@ -1850,7 +1850,22 @@
         <b>${orphans.length} Clockify user${orphans.length === 1 ? ' is' : 's are'} not on the roster</b> — their hours are dropped at import until they are. Add them here (they land on the next pull), or ignore non-delivery staff.
         <table class="dt" style="margin-top:8px"><tbody>${orphans.map(u => `<tr><td class="pname">${esc(u.name)}<div class="vmini">${esc(u.title || '')}${u.title && u.email ? ' · ' : ''}${esc(u.email || '')}</div></td>
           <td style="white-space:nowrap"><button class="btn sm" data-add-ck="${esc(u.name)}" data-add-ck-title="${esc(u.title || '')}">＋ Add to roster</button> <button class="btn sm ghost" data-ignore-ck="${esc(u.name)}" title="Not delivery staff — never import their hours">Ignore</button></td></tr>`).join('')}</tbody></table></div>` : '';
-    const pplSection = orphanSection + `<h3 style="font-family:var(--font-display);font-size:13px;color:var(--sav-navy);margin:22px 0 8px">People — roster ↔ Clockify <span class="note-txt" style="font-weight:400">(${pplProblems} unmatched · unmatched people's hours are skipped at import — map, then re-pull actuals to backfill · set the Employment type so everyone is measured against the right bar: part-timers against their %, internal staff not flagged at all · set the Group so the group picker at the top scopes every tab to that practice — anyone left unset counts as PPM${state.group ? ' · this list always shows everyone, whatever group is picked above' : ''})</span></h3>
+    /* HOURS LEFT OUT — every Clockify login whose hours the last import put
+       aside: ignored, or on nobody's roster row. An ignored login that looks
+       like someone on the roster is almost always a mistake (Christine
+       Freed, December 2026), so it leads, in red, with a one-click fix. */
+    const skipped = S.skippedLogins ? S.skippedLogins().filter(u => !q || u.name.toLowerCase().includes(q)) : [];
+    const skippedSection = skipped.length ? (() => {
+      const bad = skipped.filter(u => u.looksLike).length;
+      const tot = skipped.reduce((t, u) => t + u.hours, 0);
+      return `<div class="note-txt" style="margin:14px 0 6px;padding:10px 14px;background:${bad ? '#fbe9e7' : '#f5f3ef'};border-left:3px solid ${bad ? '#C0392B' : '#b9b2a8'};color:#4a4f5e" id="map-skipped">
+        <b>${fmtH(tot)} h in Clockify are not counted anywhere</b> — ${skipped.length} login${skipped.length === 1 ? '' : 's'} the last pull left out${bad ? ` · <b style="color:#8f2418">${bad} look${bad === 1 ? 's' : ''} like someone on the roster</b>` : ''}. Mapping a login lands its hours at once — no re-pull needed.
+        <table class="dt" style="margin-top:8px"><thead><tr><th>Clockify login</th><th>Why left out</th><th class="num">Hours</th><th>Last month</th><th></th></tr></thead><tbody>${skipped.map(u => `<tr${u.looksLike ? ' style="background:#fdf0ee"' : ''}><td class="pname">${esc(u.name)}</td>
+          <td>${u.reason === 'ignored' ? 'Set to Ignore' : 'Not on the roster'}${u.looksLike ? ` <span class="nh-tag" style="background:#fbe9e7;color:#8f2418">looks like ${esc(u.looksLike.name)}</span>` : ''}</td>
+          <td class="num">${fmtH(u.hours)}</td><td>${esc(S.ymLabel(u.lastYm))}</td>
+          <td style="white-space:nowrap">${u.looksLike ? `<button class="btn sm" data-skip-map="${esc(u.name)}" data-skip-pid="${esc(u.looksLike.id)}">Map to ${esc(u.looksLike.name)}</button>` : ''}${u.reason === 'ignored' && !u.looksLike ? `<button class="btn sm ghost" data-skip-unignore="${esc(u.name)}" title="Take the Ignore off — the login shows under 'not on the roster' until you add or map it">Un-ignore</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    })() : '';
+    const pplSection = skippedSection + orphanSection + `<h3 style="font-family:var(--font-display);font-size:13px;color:var(--sav-navy);margin:22px 0 8px">People — roster ↔ Clockify <span class="note-txt" style="font-weight:400">(${pplProblems} unmatched · unmatched people's hours are skipped at import — mapping a login lands the hours the last pull kept aside · set the Employment type so everyone is measured against the right bar: part-timers against their %, internal staff not flagged at all · set the Group so the group picker at the top scopes every tab to that practice — anyone left unset counts as PPM${state.group ? ' · this list always shows everyone, whatever group is picked above' : ''})</span></h3>
       <table class="dt"><thead><tr><th style="width:24%">Roster person (JS sheet)</th><th>③ Clockify user(s)</th><th style="width:170px">Group</th><th style="width:170px">Employment</th><th style="width:190px" title="Joiners and leavers: first and last month with the firm">Joined / left</th></tr></thead><tbody>${pplRows || '<tr><td colspan="5"><div class="empty" style="border:0">Nothing matches the filter.</div></td></tr>'}</tbody></table>
       <datalist id="map-ckuser-dl">${ckUsers.map(u => `<option value="${esc(u.name)}"${u.email ? ` label="${esc(u.email)}"` : ''}></option>`).join('')}</datalist>`;
     // ---- job titles ↔ rate grid: every distinct roster title, its resolved
@@ -1943,10 +1958,18 @@
     });
     $$('#p-mapping [data-add-ck]').forEach(b => b.onclick = () => {
       const person = S.addPersonFromClockify({ name: b.dataset.addCk, title: b.dataset.addCkTitle });
-      toast(person ? `${person.name} added to the roster and mapped — their hours land on the next actuals pull.` : 'Could not add that user.', 'ok');
-      renderMapping();
+      const got = person && S.readDb().meta && Object.keys(S.readDb().actuals || {}).some(k => k.startsWith(person.id + '|'));
+      toast(person ? `${person.name} added to the roster and mapped — ${got ? 'the hours from the last pull landed on them now.' : 'their hours land on the next actuals pull.'}` : 'Could not add that user.', 'ok');
+      renderMapping(); if (got && state.winStart) renderAll();
     });
-    $$('#p-mapping [data-ignore-ck]').forEach(b => b.onclick = () => { S.setUserMapping(b.dataset.ignoreCk, '__ignore__'); toast('Ignored — their hours will not be imported.', 'ok'); renderMapping(); });
+    $$('#p-mapping [data-ignore-ck]').forEach(b => b.onclick = () => { S.setUserMapping(b.dataset.ignoreCk, '__ignore__'); toast('Ignored — their hours will not be imported. They stay listed under "not counted" at the top of this tab, so you can undo it.', 'ok'); renderMapping(); });
+    $$('#p-mapping [data-skip-map]').forEach(b => b.onclick = () => {
+      const r = S.setUserMapping(b.dataset.skipMap, b.dataset.skipPid) || {};
+      const who = (S.getPerson(b.dataset.skipPid) || {}).name || 'them';
+      toast(`${b.dataset.skipMap} mapped to ${who} — ${fmtH(r.backfilled || 0)} h landed now.`, 'ok');
+      renderMapping(); if (state.winStart) renderAll();
+    });
+    $$('#p-mapping [data-skip-unignore]').forEach(b => b.onclick = () => { S.setUserMapping(b.dataset.skipUnignore, null); toast('Ignore removed — add or map the login to count its hours.', 'ok'); renderMapping(); });
     $$('#p-mapping [data-joined]').forEach(inp => inp.onchange = () => {
       const pid = inp.dataset.joined, ym = inp.value || null;
       const person = S.getPerson(pid) || {};
@@ -1990,9 +2013,9 @@
       let u = (state.clockifyUsers || []).find(x => x.name.toLowerCase() === v.toLowerCase());
       if (!u) u = resolveTyped(v, state.clockifyUsers || [], ['name', 'email']);
       if (!u) { inp.style.borderColor = '#C0392B'; inp.title = 'Pick a Clockify user from the list — or type more of the name/email, it only needs to be unique.'; return; }
-      S.setUserMapping(u.name, inp.dataset.mapCkuser);
-      toast('Person mapped — now re-pull actuals on the Compare tab to backfill their hours.');
-      renderMapping();
+      const r = S.setUserMapping(u.name, inp.dataset.mapCkuser) || {};
+      toast(r.backfilled ? `Person mapped — ${fmtH(r.backfilled)} h from the last pull landed on them now.` : 'Person mapped — their hours land on the next pull (the last pull had none set aside for that login).');
+      renderMapping(); if (r.backfilled && state.winStart) renderAll();
     });
     $$('#p-mapping [data-map-title]').forEach(inp => inp.onchange = () => {
       const v = inp.value.trim(); if (!v) return;
