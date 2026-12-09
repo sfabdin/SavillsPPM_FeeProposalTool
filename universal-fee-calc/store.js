@@ -2364,6 +2364,14 @@
     fin.inputsHash = financialsInputsHash(r);
     fin.stale = false;
     r.financials = fin;
+    /* A restamp is an edit: move updatedAt on (strictly, like saveProject) so
+       the Box merge, which keeps the newer copy per project, carries it over a
+       copy that still says stale, and so an open editor can take it as its new
+       concurrency base. */
+    { let ts = new Date().toISOString();
+      const prevTs = r.updatedAt || '';
+      if (prevTs && ts <= prevTs) ts = new Date(new Date(prevTs).getTime() + 1).toISOString();
+      r.updatedAt = ts; }
     writeDb(db);
     return r;
   }

@@ -1169,6 +1169,21 @@
     return !near(sum(a), sum(b)) || 'a stale record was held at its old freeze (' + round(sum(b)) + ')';
   });
 
+  test('Series · freeze', 'Restamp clears the stale flag and moves updatedAt on, so the restamp wins the Box merge', () => {
+    freshDb(); asAdmin();
+    const bk = S.saveProject(base(Object.assign({ id: 'fz4r', project: { name: 'B', client: 'A', status: 'active' } }, year12)));
+    const rec = S.getProject(bk.id); rec.roles[0].fte = { p1: 50 }; S.saveProject(rec);
+    const before = S.getProject(bk.id);
+    if (!before.financials.stale) return 'could not set up a drifted contract';
+    const res = S.restampFinancials(bk.id);
+    const after = S.getProject(bk.id);
+    if (!res) return 'restamp returned nothing';
+    if (after.financials.stale) return 'still stale after restamp';
+    if (!(after.updatedAt > before.updatedAt)) return 'updatedAt did not move on (' + before.updatedAt + ' → ' + after.updatedAt + ')';
+    S.saveProject(after, { baseUpdatedAt: after.updatedAt });
+    return !S.getProject(bk.id).financials.stale || 'the next save marked it stale again';
+  });
+
   test('Series · freeze', 'a typed month still wins over the frozen price after a rate change', () => {
     freshDb(); asAdmin();
     const bk = S.saveProject(base(Object.assign({ id: 'fz5', project: { name: 'B', client: 'A', status: 'active' } }, year12)));
