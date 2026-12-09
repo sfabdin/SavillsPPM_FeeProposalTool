@@ -611,6 +611,35 @@
     return (still && still._deleted === true) || 'the tombstone was purged (it must stay as the deletion proof)';
   });
 
+  test('Data · tombstones', 'listDeleted lists restorable deletes, newest first, and drops them once restored', () => {
+    const a = S.saveProject(base({ project: { name: 'Gone first', client: 'Acme', status: 'active' } }));
+    const b = S.saveProject(base({ project: { name: 'Gone second', client: 'Beta', status: 'active' } }));
+    S.deleteProject(a.id);
+    const raw = S.allProjectsRaw();
+    raw[a.id].deletedAt = '2026-01-01T00:00:00Z';
+    localStorage.setItem('savills-ppm-fee-db:v1', JSON.stringify({ schemaVersion: 2, projects: raw, activity: [] }));
+    S.deleteProject(b.id);
+    const boss = { username: 'sabdin@savills.us', name: 'Sarah Abdin', role: 'admin' };
+    const stranger = { username: 'nobody@savills.us', name: 'No Body', role: 'member' };
+    if (S.listDeleted(stranger).some(x => x.id === a.id)) return 'a member saw a delete of a project they cannot see';
+    const list = S.listDeleted(boss).filter(x => x.id === a.id || x.id === b.id);
+    if (list.length !== 2) return 'expected both deletes listed, got ' + list.length;
+    if (list[0].id !== b.id) return 'newest delete should come first';
+    if (list[1].name !== 'Gone first' || list[1].client !== 'Acme') return 'name/client not read from the kept record';
+    S.restoreDeleted(b.id);
+    if (S.listDeleted(boss).some(x => x.id === b.id)) return 'restored project still listed as deleted';
+    return S.listDeleted(boss).some(x => x.id === a.id) || 'the other delete vanished';
+  });
+
+  test('Data · tombstones', 'listDeleted leaves out name-only tombstones it cannot restore', () => {
+    const p = S.saveProject(base());
+    S.deleteProject(p.id);
+    const raw = S.allProjectsRaw();
+    delete raw[p.id].was;
+    localStorage.setItem('savills-ppm-fee-db:v1', JSON.stringify({ schemaVersion: 2, projects: raw, activity: [] }));
+    return !S.listDeleted({ username: 'sabdin@savills.us', name: 'Sarah Abdin', role: 'admin' }).some(x => x.id === p.id) || 'a tombstone with no kept record was offered for restore';
+  });
+
   test('Data · tombstones', 'the old-tombstone sweep runs with the admin cleanups', () => {
     const prev = S.getRealIdentity();
     try {

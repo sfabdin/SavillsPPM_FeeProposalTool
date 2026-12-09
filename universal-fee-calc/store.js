@@ -1279,6 +1279,25 @@
     return rec;
   }
 
+  /** Deleted projects that can still be brought back (their tombstone kept
+      the record), newest delete first, behind the same access wall as the
+      live list: a member sees only deletes of projects they could see.
+      Each item: { id, name, client, deletedAt, deletedBy, record }. */
+  function listDeleted(user) {
+    const raw = readDb().projects || {};
+    const items = Object.values(raw).filter(p => p && p._deleted && p.was && typeof p.was === 'object');
+    const seen = visibleProjects(items.map(p => ({ ...p.was, id: p.id })), user);
+    const ok = new Set(seen.map(p => p.id));
+    return items.filter(p => ok.has(p.id)).map(p => ({
+      id: p.id,
+      name: (p.was.project && p.was.project.name) || (p.project && p.project.name) || '',
+      client: (p.was.project && p.was.project.client) || (p.project && p.project.client) || '',
+      deletedAt: p.deletedAt || p.updatedAt || '',
+      deletedBy: p.deletedBy || null,
+      record: p.was,
+    })).sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
+  }
+
   /** Sweep tombstones older than `days` (default 120) so the file doesn't grow
      unbounded. Runs once on load. */
   function purgeTombstones(days) {
@@ -4592,7 +4611,7 @@
     RATINGS, ratingFor, ratingMeta, resolveRating, STATUS_DEFAULT_RATING, isPlaceholder,
     SERVICE_LINES, serviceLineOfGroup, serviceLinesOfGroup, projectServiceLines, inferServiceLine,
     listProjects, getProject, saveProject, deleteProject, migrateLeadIds,
-    allProjectsRaw, restoreDeleted, purgeTombstones, logActivity, listActivity, describeChanges,
+    allProjectsRaw, restoreDeleted, listDeleted, purgeTombstones, logActivity, listActivity, describeChanges,
     // Revenue Diff — book snapshots and their own store
     snapshotBook, captureBookSnapshot, diffBookSnapshots,
     listBookSnapshots, getBookSnapshot, putBookSnapshot, deleteBookSnapshot,

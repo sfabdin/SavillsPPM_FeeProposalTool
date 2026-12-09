@@ -891,7 +891,7 @@
       </tbody></table>
       <div class="src-actions" style="margin-top:12px;display:flex;gap:10px;align-items:center">
         <button class="btn" id="ri-remove-btn" ${state.removeSel.size ? '' : 'disabled'} style="border-color:#a3352d;color:#a3352d">🗑 Remove selected (${state.removeSel.size})</button>
-        <span class="hint">Soft delete — a tombstone syncs to everyone and the record is recoverable from Data Repair for ~4 months. Nothing else is touched.</span>
+        <span class="hint">Soft delete — a tombstone syncs to everyone and the record can be restored for 120 days from Recently deleted on the Projects Index. Nothing else is touched.</span>
       </div>`;
     $$('.ri-rm-check').forEach(cb => cb.onchange = () => {
       if (cb.checked) state.removeSel.add(cb.dataset.id); else state.removeSel.delete(cb.dataset.id);

@@ -376,6 +376,30 @@
       (byProj.size > rows.length ? ' · showing the ' + rows.length + ' most recent' : '') + ' — <a href="Change Log.html">open the Change Log</a></span></div><ul>' + li + '</ul>';
     host.hidden = false;
   }
+  /* Recently deleted: every tombstone that kept its record, behind the same
+     access wall as the table, each with a Restore button. restoreDeleted
+     stamps the record newer than the tombstone, so it wins the Box merge on
+     every device, and logs a 'restore' entry in the Change Log. */
+  function renderRecentlyDeleted() {
+    const host = $('#recently-deleted');
+    if (!host || !STORE.listDeleted) return;
+    const items = STORE.listDeleted();
+    if (!items.length) { host.hidden = true; $('#rd-body').innerHTML = ''; return; }
+    host.hidden = false;
+    $('#rd-count').textContent = '(' + items.length + ')';
+    $('#rd-body').innerHTML = '<ul>' + items.map(x =>
+      '<li><span class="rd-name"><b>' + esc(x.name || 'Untitled') + '</b>' + (x.client ? ' · ' + esc(x.client) : '') + '</span>' +
+      '<span class="rd-who">deleted ' + esc(fmtRelative(x.deletedAt)) + (x.deletedBy ? ' by ' + esc(x.deletedBy) : '') + '</span>' +
+      '<button class="btn btn-ghost rd-restore" data-id="' + esc(x.id) + '">Restore</button></li>').join('') + '</ul>';
+    $$('#rd-body .rd-restore').forEach(b => b.addEventListener('click', () => {
+      const id = b.dataset.id;
+      try {
+        const rec = STORE.restoreDeleted(id);
+        if (!rec) { alert('This one can no longer be restored here. It needs a Box backup of projects.json.'); return; }
+      } catch (err) { alert('Restore failed: ' + (err.message || err)); return; }
+      render();
+    }));
+  }
   /* The boot pull brings the current month's trail; in the first week of a
      month the window reaches into the previous one, so ask for it too. */
   function ensureRecentMonths() {
@@ -393,6 +417,7 @@
     // Apply the access wall FIRST — members never see other teams' projects.
     const all = STORE.visibleProjects(everything);
     try { renderRecentChanges(all); } catch (e) { console.warn('recent changes', e); }
+    try { renderRecentlyDeleted(); } catch (e) { console.warn('recently deleted', e); }
     populateFilters(all);
     renderKpis(all);
     renderClientRollup(all);
@@ -582,7 +607,7 @@
       e.stopPropagation();
       const id = e.target.dataset.id;
       const p = STORE.getProject(id);
-      if (!confirm(`Delete project "${p?.project?.name || 'Untitled'}"? This cannot be undone.`)) return;
+      if (!confirm(`Delete project "${p?.project?.name || 'Untitled'}"? You can restore it from Recently deleted, above the table, for 120 days.`)) return;
       STORE.deleteProject(id);
       render();
     }));

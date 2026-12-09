@@ -100,6 +100,12 @@ Weighted forecast = each project's fee × its rating confidence, so a client's n
   <!-- ===== What changed on your projects ===== -->
   <section class="recent-changes" id="recent-changes" hidden aria-live="polite"></section>
 
+  <!-- ===== Recently deleted: a delete keeps the record 120 days ===== -->
+  <details class="recently-deleted" id="recently-deleted" hidden>
+    <summary><span class="cr-caret">&#9656;</span> Recently deleted <span class="rd-count" id="rd-count"></span><span class="rd-hint">Deleted projects stay restorable for 120 days.</span></summary>
+    <div class="rd-body" id="rd-body"></div>
+  </details>
+
   <!-- ===== Identity / access bar ===== -->
   <div class="identity-bar" id="identity-bar">
     <div class="id-who">
