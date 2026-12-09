@@ -2077,9 +2077,22 @@
   function onRestampContract() {
     if (!confirm('Restamp the booked contract to the current scope? This refreshes the frozen figures and clears the changed flag.')) return;
     saveToStore({ silent: true });
-    const res = STORE.restampFinancials(state.id);
+    let res = null;
+    try { res = STORE.restampFinancials(state.id); }
+    catch (e) { UFC_UI.toast((e && e.message) || 'Could not restamp.'); return; }
     if (!res) { UFC_UI.toast('Could not restamp — check that the project is priced.'); return; }
-    window.location.reload();
+    /* Take the restamped snapshot into the tab and redraw. This used to reload
+       the page instead: with Box on, the restamp's sync was still pending, so
+       the browser asked "Leave site?" — staying kept the old red banner AND the
+       tab's stale copy of the financials, which the next autosave wrote back
+       over the restamp. The banner never cleared. */
+    state.financials = res.financials ? JSON.parse(JSON.stringify(res.financials)) : null;
+    state.updatedAt = res.updatedAt;
+    baseUpdatedAt = res.updatedAt;
+    updateChangeOrderBanner();
+    renderReconFlags();
+    setSavedLabel('Saved · ' + formatTime(res.updatedAt));
+    UFC_UI.toast('Contract restamped to ' + fmtMoney(res.financials.net) + '.');
   }
 
   function updateIntakeButton() {
