@@ -249,11 +249,18 @@
     try {
       const Box = window.UFC_Box;
       if (Box && Box.enabled && Box.pullStaff) {
-        const remote = await Box.pullStaff(); if (remote) S.hydrateFromRemote(remote);
+        /* Box's copy wholesale ONLY when this browser holds nothing Box lacks.
+           Taking it wholesale every time threw away any staffing edit that had
+           not reached Box yet (a closed tab, a failed push) the moment someone
+           opened this page — the same loss the Staffing Matrix already guards
+           against with adoptRemote. */
+        const remote = await Box.pullStaff();
+        const how = remote ? (S.adoptRemote ? S.adoptRemote(remote) : S.hydrateFromRemote(remote)) : null;
         /* This page WRITES too (the fee-link cell), and it had no remote
            attached — the link lived in this browser only, and this page's own
            next load replaced it with Box's copy. */
         if (Box.uploadStaff && S.attachRemote) S.attachRemote((db) => { const stamp = S.currentRev ? S.currentRev() : null; Box.uploadStaff(db).then(() => { if (S.markPushed) S.markPushed(stamp); }).catch(e => console.warn('staff push failed', e)); });
+        if (how === 'merged' && S.pushNow) S.pushNow();   // the kept edits go to Box now
       }
     } catch (e) {}
     setStoreNote();

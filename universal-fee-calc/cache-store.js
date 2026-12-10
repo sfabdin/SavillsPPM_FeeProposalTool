@@ -23,7 +23,7 @@
 (function () {
   'use strict';
   const DB = 'savills-ppm-cache', STORE = 'kv';
-  const BIG = new Set(['savills-ppm-fee-db:v1', 'savills-ppm-staff-db:v1', 'savills-ppm-confirmed-db:v1', 'savills-ppm-activity-db:v1', 'savills-ppm-studio-db:v1', 'savills-ppm-history-db:v1']);
+  const BIG = new Set(['savills-ppm-fee-db:v1', 'savills-ppm-staff-db:v1', 'savills-ppm-confirmed-db:v1', 'savills-ppm-activity-db:v1', 'savills-ppm-studio-db:v1', 'savills-ppm-history-db:v1', 'savills-ppm-revenue-db:v1']);
   const mem = new Map();
   let idb = null;
   const stats = { idb: false, spilled: [] };
@@ -41,19 +41,45 @@
   }
   const tx = (mode) => idb ? idb.transaction(STORE, mode).objectStore(STORE) : null;
   function idbGet(key) { return new Promise((resolve) => { try { const s = tx('readonly'); if (!s) { resolve(null); return; } const r = s.get(key); r.onsuccess = () => resolve(r.result == null ? null : String(r.result)); r.onerror = () => resolve(null); } catch (e) { resolve(null); } }); }
-  function idbPut(key, raw) { try { const s = tx('readwrite'); if (s) s.put(raw, key); } catch (e) {} }
-  function idbDel(key) { try { const s = tx('readwrite'); if (s) s.delete(key); } catch (e) {} }
+  /* Writes made before the database has opened used to be dropped (tx()
+     was null), so a save in the first moments of a page lived in memory only
+     and was gone on the next load. They now wait for the open, in order. */
+  const opened = open().then((d) => { idb = d; stats.idb = !!d; return d; });
+  function idbPut(key, raw) { opened.then(() => { try { const s = tx('readwrite'); if (s) s.put(raw, key); } catch (e) {} }); }
+  function idbDel(key) { opened.then(() => { try { const s = tx('readwrite'); if (s) s.delete(key); } catch (e) {} }); }
+  const written = new Set();   // keys this page has written (or been told about) since it loaded
   async function hydrate() {
-    idb = await open(); stats.idb = !!idb;
+    await opened;
     if (!idb) return;
     for (const key of BIG) {
       let ls = null; try { ls = localStorage.getItem(key); } catch (e) {}
       if (ls != null) continue;                         // the fast path holds it
       const v = await idbGet(key);
-      if (v != null) { mem.set(key, v); stats.spilled.push(key); }
+      /* A write that landed while this read was in flight is newer than what
+         IndexedDB handed back: never put the older copy over it. */
+      if (v != null && !written.has(key)) { mem.set(key, v); stats.spilled.push(key); }
     }
   }
   const ready = hydrate();
+
+  /* ---- Other tabs ----
+     localStorage is shared by every tab, so a save in one used to be seen by
+     the others. Memory is not: once a document spilled out of localStorage,
+     a second tab kept serving the copy it loaded with, and its next save
+     wrote that old copy back over the first tab's work (in IndexedDB, and so
+     in what the next reload treats as "this browser's copy"). Each spilled
+     write is now announced to the other tabs, which take it as their own,
+     the way localStorage behaved. */
+  let chan = null;
+  try { if (typeof BroadcastChannel !== 'undefined') chan = new BroadcastChannel('savills-ppm-cache'); } catch (e) { chan = null; }
+  const tell = (msg) => { try { if (chan) chan.postMessage(msg); } catch (e) {} };
+  if (chan) chan.onmessage = (ev) => {
+    const d = ev && ev.data; if (!d || !d.key) return;
+    written.add(d.key);
+    if (d.op === 'set') mem.set(d.key, String(d.raw));
+    else if (d.op === 'remove') mem.delete(d.key);
+    try { window.dispatchEvent(new CustomEvent('ufc:cache-changed', { detail: { key: d.key, remote: true } })); } catch (e) {}
+  };
   function get(key) {
     let v = null; try { v = localStorage.getItem(key); } catch (e) {}
     if (v != null) return v;
@@ -63,6 +89,7 @@
       when it lives in memory + IndexedDB instead — never lost either way. */
   function set(key, raw) {
     raw = String(raw);
+    written.add(key);
     let fast = false;
     try { localStorage.setItem(key, raw); fast = true; mem.delete(key); }
     catch (e) {
@@ -71,11 +98,15 @@
       if (stats.spilled.indexOf(key) < 0) stats.spilled.push(key);
     }
     if (BIG.has(key) || !fast) idbPut(key, raw);
+    // A fast write reaches other tabs through localStorage itself; a spilled one has to be sent.
+    if (!fast) tell({ op: 'set', key, raw });
     return fast;
   }
   function remove(key) {
+    written.add(key);
     try { localStorage.removeItem(key); } catch (e) {}
     mem.delete(key); idbDel(key);
+    tell({ op: 'remove', key });
   }
   /** Where a key lives right now — for the sync pill and the Runbook's diagnostics. */
   function where(key) { let v = null; try { v = localStorage.getItem(key); } catch (e) {} return v != null ? 'localStorage' : mem.has(key) ? 'memory+indexeddb' : 'none'; }

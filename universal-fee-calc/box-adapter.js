@@ -250,7 +250,11 @@
     ['savills-ppm-fee-db:v1', 'savills-ppm-staff-db:v1', 'savills-ppm-studio-db:v1',
      'savills-ppm-revenue-db:v1', 'savills-ppm-history-db:v1', RATES_CACHE_KEY, 'ufc_box_etags_v1',
      'savills-ppm-confirmed-db:v1', CONF_ETAGS_KEY, CONF_IDS_KEY
-    ].forEach(k => { try { localStorage.removeItem(k); } catch (e) {} });
+    /* Through the cache: a book that had spilled to memory + IndexedDB was
+       not in localStorage, so removing it there left the whole copy behind
+       for the next person on the machine — and the next boot read it as
+       "this browser's saves" and folded it into theirs. */
+    ].forEach(k => { try { if (window.UFC_Cache) window.UFC_Cache.remove(k); else localStorage.removeItem(k); } catch (e) {} });
     _confEtags = {};
   }
 
@@ -644,10 +648,7 @@
     if (!_etag) {
       const remote = await pullRemote();             // sets _etag and _remoteCount
       db = mergeDb(remote, db);
-      try {
-        const cur = JSON.parse((window.UFC_Cache ? window.UFC_Cache.get('savills-ppm-fee-db:v1') : localStorage.getItem('savills-ppm-fee-db:v1')) || 'null');
-        Store.hydrateFromRemote(cur ? mergeDb(db, cur) : db);   // a save made while we pulled stays
-      } catch (e) { Store.hydrateFromRemote(db); }
+      Store.hydrateFromRemote(withCurrentLocal(db));   // a save made while we pulled stays
     }
     const localCount = Object.keys((db && db.projects) || {}).length;
     if (!_forcePush && _remoteCount >= 10 && localCount < _remoteCount * 0.5) {
@@ -660,7 +661,11 @@
       // Etag mismatch: someone else saved first. Wait a beat, pull, merge, retry.
       await conflictPause(depth);
       const remote = await pullRemote();
-      const merged = mergeDb(remote, db);
+      /* Fold in THIS browser's book as it is now, not only the copy this
+         upload started with: a save made during the pause and pull is in the
+         cache and nowhere else, and hydrating the older merge over it put the
+         previous version back on screen (and under the next edit). */
+      const merged = withCurrentLocal(mergeDb(remote, db));
       Store.hydrateFromRemote(merged);
       return uploadRemote(merged, depth + 1);
     }
@@ -692,7 +697,7 @@
   Box.refreshProjectsIfChanged = async function () {
     const remote = await pullRemoteIfChanged();
     if (!remote) return false;
-    const local = JSON.parse((window.UFC_Cache ? window.UFC_Cache.get('savills-ppm-fee-db:v1') : localStorage.getItem('savills-ppm-fee-db:v1')) || 'null') || Store.defaultDb();
+    const local = JSON.parse(localBookRaw() || 'null') || Store.defaultDb();
     const merged = mergeDb(remote, local);
     Store.hydrateFromRemote(merged);
     return true;
@@ -710,6 +715,12 @@
     try { return window.UFC_Cache ? window.UFC_Cache.get(FEE_KEY) : localStorage.getItem(FEE_KEY); } catch (e) { return null; }
   }
   function hasLocalBook() { return localBookRaw() != null; }
+  /** `db` with this browser's current book folded over it (newest per project). */
+  function withCurrentLocal(db) {
+    let cur = null;
+    try { cur = JSON.parse(localBookRaw() || 'null'); } catch (e) { cur = null; }
+    return (cur && cur.projects) ? mergeDb(db, cur) : db;
+  }
   /** How many projects this browser holds a NEWER copy of than Box does
       (or holds and Box has never seen) — saves that never got uploaded. */
   function localAhead(remote, local) {
@@ -886,7 +897,7 @@
   /* Test seam for tests.html — module state the push paths depend on, and a
      way to put it back so a test's retry timer never fires into the next test. */
   Box._test = {
-    schedulePush, boxFetch, rootItems, foldLocalIntoRemote, hasLocalBook,
+    schedulePush, boxFetch, rootItems, foldLocalIntoRemote, hasLocalBook, mergeRevenueDb,
     forgetRoot() { _rootItems = null; _rootItemsAt = 0; _rootPending = null; },
     pending: () => _pending,
     reset() { clearTimeout(_pushTimer); _pushTimer = null; _pending = null; _etag = null; },
@@ -894,7 +905,7 @@
   // Manual "Sync now": flush pending, or re-push the current local db if nothing is pending.
   async function syncNow() {
     let db = _pending;
-    if (!db) { try { db = JSON.parse((window.UFC_Cache ? window.UFC_Cache.get('savills-ppm-fee-db:v1') : localStorage.getItem('savills-ppm-fee-db:v1')) || 'null'); } catch (e) {} }
+    if (!db) { try { db = JSON.parse(localBookRaw() || 'null'); } catch (e) {} }
     if (!db) { emitSync('synced', ''); return; }
     _pending = db;
     await pushNow();
@@ -905,6 +916,12 @@
      last save. And warn the user if a sync is still pending on unload. */
   function flushPending() {
     if (_pending) { clearTimeout(_pushTimer); pushNow(); }
+    /* The other debounced stores too. Only the project book was flushed on
+       hide/close, so a ledger, studio or history save made in the last
+       1.5 seconds before the tab closed stayed in this browser. */
+    try { if (_revPending) { clearTimeout(_revTimer); revenuePushNow(); } } catch (e) {}
+    try { if (_studioPending) { clearTimeout(_studioTimer); studioPushNow(); } } catch (e) {}
+    try { if (_histPending) { clearTimeout(_histTimer); historyPushNow(); } } catch (e) {}
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
@@ -1047,7 +1064,7 @@
       if ((depth || 0) >= 3) throw new Error('studio push failed: repeated conflicts');
       await conflictPause(depth);
       const remote = await pullStudio();          // also refreshes _studioEtag
-      const merged = mergeStudioDb(remote, s);
+      const merged = mergeStudioDb(mergeStudioDb(remote, s), Store.readStudio());   // and a save made meanwhile
       Store.hydrateStudioFromRemote(merged);
       return uploadStudio(merged, (depth || 0) + 1);
     }
@@ -1169,12 +1186,21 @@
     const RF = (remote && remote.fin) || {}, LF = (local && local.fin) || {};
     const newer = (a, b) => (!a ? b : !b ? a : ((Date.parse(b.at || 0) || 0) >= (Date.parse(a.at || 0) || 0) ? b : a));
     const byKey = (ro, lo) => { const m = { ...(ro || {}) }; Object.entries(lo || {}).forEach(([k, v]) => { m[k] = newer(m[k], v); }); return m; };
-    out.fin = { lines: byKey(RF.lines, LF.lines), opening: byKey(RF.opening, LF.opening), cycles: {} };
+    /* `asked` (who Finance chased about which item, #222) was never added
+       here, so every page load and every conflict merge dropped it. */
+    out.fin = { lines: byKey(RF.lines, LF.lines), opening: byKey(RF.opening, LF.opening), asked: byKey(RF.asked, LF.asked), cycles: {} };
     new Set([...Object.keys(RF.cycles || {}), ...Object.keys(LF.cycles || {})]).forEach(ck => {
       const rc = (RF.cycles || {})[ck] || {}, lc = (LF.cycles || {})[ck] || {}; const c = {};
       ['flash', 'final', 'eom'].forEach(k => { const v = newer(rc[k], lc[k]); if (v) c[k] = v; });
       const la = lc.lockedAt || '', ra = rc.lockedAt || ''; if (la || ra) c.lockedAt = la >= ra ? la : ra;
       out.fin.cycles[ck] = c;
+    });
+    /* Anything added to the book later: keep it rather than drop it on the
+       next merge (the same rule as the project book's mergeDb). */
+    Object.keys(Object.assign({}, RF, LF)).forEach(k => { if (!(k in out.fin)) out.fin[k] = (k in LF) ? LF[k] : RF[k]; });
+    Object.keys(Object.assign({}, remote || {}, local || {})).forEach(k => {
+      if (k in out || k === 'schemaVersion') return;
+      out[k] = (local && k in local) ? local[k] : remote[k];
     });
     return out;
   }
@@ -1189,7 +1215,7 @@
       if ((depth || 0) >= 3) throw new Error('revenue push failed: repeated conflicts');
       await conflictPause(depth);
       const remote = await pullRevenue();          // also refreshes _revEtag
-      const merged = mergeRevenueDb(remote, r);
+      const merged = mergeRevenueDb(mergeRevenueDb(remote, r), Store.readRevenue());   // and a save made meanwhile
       Store.hydrateRevenueFromRemote(merged);
       return uploadRevenue(merged, (depth || 0) + 1);
     }
@@ -1324,7 +1350,7 @@
       if ((depth || 0) >= 3) throw new Error('history push failed: repeated conflicts');
       await conflictPause(depth);
       const remote = await pullHistory();
-      const merged = Store.mergeHistory(remote, h);
+      const merged = Store.mergeHistory(Store.mergeHistory(remote, h), Store.readHistory());   // and one taken meanwhile
       Store.hydrateHistoryFromRemote(merged);
       return uploadHistory(merged, (depth || 0) + 1);
     }
@@ -2155,14 +2181,25 @@
   const STORES = {
     studio: async () => {
       const remote = await pullStudio();
-      try { Store.hydrateStudioFromRemote(remote); } catch (e) { console.warn('studio hydrate failed', e); }
+      // Merged, not taken wholesale: a scenario saved here that never reached Box stays.
+      try { Store.hydrateStudioFromRemote(mergeStudioDb(remote, Store.readStudio())); } catch (e) { console.warn('studio hydrate failed', e); }
       Store.attachStudioRemote(scheduleStudioPush);
     },
     revenue: async () => {
       const remote = await pullRevenue();
-      try { Store.hydrateRevenueFromRemote(mergeRevenueDb(remote, Store.readRevenue())); }
-      catch (e) { console.warn('revenue hydrate failed', e); }
+      let owes = null;
+      try {
+        const merged = mergeRevenueDb(remote, Store.readRevenue());
+        Store.hydrateRevenueFromRemote(merged);
+        /* A ledger edit that never reached Box (the tab closed inside the
+           push's debounce, a failed push) was folded back in here and then
+           sat in this browser until the next edit happened to carry it.
+           Send it now, the way boot does for the project book. */
+        const body = (x) => JSON.stringify({ recon: x.recon, fin: x.fin });
+        if (body(merged) !== body(mergeRevenueDb(remote, null))) owes = merged;
+      } catch (e) { console.warn('revenue hydrate failed', e); }
       Store.attachRevenueRemote(scheduleRevenuePush);
+      if (owes) scheduleRevenuePush(owes);
     },
     /* The audit trail. A page that only WRITES to it — every page that saves a
        project — declares nothing and pays nothing: the push path pulls the one
