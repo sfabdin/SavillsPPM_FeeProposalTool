@@ -1072,7 +1072,11 @@
   function storedRecord(id) {
     if (!id) return null;
     try {
-      const raw = localStorage.getItem(KEY);
+      /* Through the cache, like readDb: once the book spills out of
+         localStorage, reading localStorage here found nothing, so every save
+         looked like a brand-new project and the "someone else saved this"
+         guard never fired. */
+      const raw = cacheGet(KEY);
       const d = raw ? JSON.parse(raw) : null;
       return (d && d.projects && d.projects[id]) || null;
     } catch (e) { return null; }
