@@ -698,6 +698,40 @@
     return true;
   };
 
+  /* ---- This browser's copy of the project book, wherever it lives ----
+     The book outgrew localStorage (1.6M characters by December 2026), so
+     UFC_Cache keeps it in memory + IndexedDB once localStorage refuses it.
+     Boot used to look in localStorage only: for anyone whose book had
+     spilled, it saw "no local copy" and hydrated Box's copy straight over
+     the browser's, so every save that had not reached Box yet (the last
+     edits before a reload) was thrown away. Read through the cache, always. */
+  const FEE_KEY = 'savills-ppm-fee-db:v1';
+  function localBookRaw() {
+    try { return window.UFC_Cache ? window.UFC_Cache.get(FEE_KEY) : localStorage.getItem(FEE_KEY); } catch (e) { return null; }
+  }
+  function hasLocalBook() { return localBookRaw() != null; }
+  /** How many projects this browser holds a NEWER copy of than Box does
+      (or holds and Box has never seen) — saves that never got uploaded. */
+  function localAhead(remote, local) {
+    const rp = (remote && remote.projects) || {};
+    let n = 0;
+    Object.entries((local && local.projects) || {}).forEach(([id, lp]) => {
+      if (!lp) return;
+      const r = rp[id];
+      if (!r) { if (!lp._deleted) n++; return; }
+      if ((lp.updatedAt || '') > (r.updatedAt || '')) n++;
+    });
+    return n;
+  }
+  /** Box's book with this browser's newer saves folded in. `ahead` > 0 means
+      the result holds work Box does not have yet, so the caller pushes it. */
+  function foldLocalIntoRemote(remote) {
+    let local = null;
+    try { local = JSON.parse(localBookRaw() || 'null'); } catch (e) { local = null; }
+    if (!local || !local.projects) return { merged: remote, ahead: 0 };
+    return { merged: mergeDb(remote, local), ahead: localAhead(remote, local) };
+  }
+
   /* Merge strategy: newest-updatedAt wins per project (tombstones included, so
      deletions propagate). Activity log is union-merged by entry id. */
   function mergeDb(remote, local) {
@@ -852,7 +886,7 @@
   /* Test seam for tests.html — module state the push paths depend on, and a
      way to put it back so a test's retry timer never fires into the next test. */
   Box._test = {
-    schedulePush, boxFetch, rootItems,
+    schedulePush, boxFetch, rootItems, foldLocalIntoRemote, hasLocalBook,
     forgetRoot() { _rootItems = null; _rootItemsAt = 0; _rootPending = null; },
     pending: () => _pending,
     reset() { clearTimeout(_pushTimer); _pushTimer = null; _pending = null; _etag = null; },
@@ -2177,15 +2211,14 @@
      Failures here are deliberately quiet: the page is usable, the cache is
      what it is, and the sync indicator carries the state. */
   async function refreshInBackground(inflight) {
-    const FEE_CACHE = 'savills-ppm-fee-db:v1';
     const p = inflight || { projects: pullRemote(), rates: pullRates() };
     const [projectsR, ratesR] = await Promise.allSettled([p.projects, p.rates]);
     let changed = false;
     if (projectsR.status === 'fulfilled' && projectsR.value) {
       try {
-        const local = JSON.parse(localStorage.getItem(FEE_CACHE) || 'null');
-        const merged = local ? mergeDb(projectsR.value, local) : projectsR.value;
+        const { merged, ahead } = foldLocalIntoRemote(projectsR.value);
         Store.hydrateFromRemote(merged);
+        if (ahead) schedulePush(merged);   // saves that never reached Box go now
         changed = true;
       } catch (e) { console.warn('background project merge failed', e); }
     }
@@ -2227,7 +2260,6 @@
 
        allSettled, not all: a failing studio or revenue pull must not take the
        whole boot down, exactly as the individual try/catches used to ensure. */
-    const FEE_CACHE = 'savills-ppm-fee-db:v1';
 
     /* ---------- FAST PATH: render from cache, refresh behind ----------
        Measurement says every Box content call costs ~800ms regardless of
@@ -2288,7 +2320,7 @@
     setTimeout(() => { Box.flushNotify().catch(() => {}); }, 3000);
 
     const cachedRates = readRatesCache();
-    if (cachedRates && localStorage.getItem(FEE_CACHE)) {
+    if (cachedRates && hasLocalBook()) {
       try {
         if (window.RATES_CATALOG && window.RATES_CATALOG.hydrate) window.RATES_CATALOG.hydrate(cachedRates);
         /* The store reads localStorage directly, so the project book is
@@ -2311,12 +2343,12 @@
 
     // projects.json — null means the etag matched, so the local cache already
     // holds this exact content and there is nothing to merge.
+    let bootOwes = null;
     try {
       if (projectsR.status === 'rejected') throw projectsR.reason;
-      const remote = projectsR.value;
-      const local = JSON.parse(localStorage.getItem(FEE_CACHE) || 'null');
-      const merged = local ? mergeDb(remote, local) : remote;
+      const { merged, ahead } = foldLocalIntoRemote(projectsR.value);
       Store.hydrateFromRemote(merged);
+      if (ahead) bootOwes = merged;
       Perf.phase('projects.json merged + hydrated');
       emitSync('synced', '');
     } catch (e) {
@@ -2341,6 +2373,7 @@
     // Attach the push hook so future writes mirror to Box (AFTER hydrate, so
     // hydrating cannot echo straight back out as an upload).
     Store.attachRemote(schedulePush);
+    if (bootOwes) schedulePush(bootOwes);   // this browser held saves Box never got
     /* And the trail's. EVERY page writes it — a save, a status change, a close
        decision — so every page must be able to push it, whether or not it ever
        reads it. Attaching costs nothing: the hook only fires when something is
