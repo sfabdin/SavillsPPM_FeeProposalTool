@@ -287,6 +287,15 @@
       return decorate(p);
     } catch (e) { console.error('staff db read failed', e); return (_dbCache = seedFromMatrix(defaultDb())); }
   }
+  /* Another tab saved the matrix: drop this tab's parsed copy so the next
+     read takes theirs, instead of this tab writing its older copy back over
+     it. localStorage announces that with 'storage'; a matrix that spilled to
+     memory + IndexedDB is announced by cache-store.js. */
+  try {
+    const drop = () => { _dbCache = null; _ckCache = null; _actIdx = null; _labelCache = null; _tlCache = null; _cpMemo = null; };
+    window.addEventListener('storage', (e) => { if (e && e.key === KEY) drop(); });
+    window.addEventListener('ufc:cache-changed', (e) => { if (e && e.detail && e.detail.key === KEY) drop(); });
+  } catch (e) {}
   /* Remote sync — staff.json in Box (same pattern as studio.json). attachRemote
      is wired by the page after boot; hydrate never re-triggers a push. */
   let _push = null;

@@ -483,6 +483,8 @@
   function invalidateDbCache() { _dbDirty = true; }
   function primeDbCache(db, raw) { _dbCache = db; _dbRaw = raw; _dbDirty = false; _dbChecked = Date.now(); }
   try { window.addEventListener('storage', (e) => { if (!e || !e.key || e.key === KEY) _dbDirty = true; }); } catch (e) {}
+  // The same, for a book that lives in memory + IndexedDB: cache-store.js relays another tab's write.
+  try { window.addEventListener('ufc:cache-changed', (e) => { const k = e && e.detail && e.detail.key; if (!k || k === KEY) _dbDirty = true; }); } catch (e) {}
   try {
     // Wrapped on the instance, not the prototype: a page (or the test
     // harness) may already have put its own methods on the instance, and
@@ -1612,7 +1614,11 @@
   function defaultRevenue() { return { schemaVersion: SCHEMA, recon: {}, fin: { lines: {}, cycles: {}, opening: {} } }; }
   function readRevenue() {
     try {
-      const raw = localStorage.getItem(REVENUE_KEY);
+      /* Through the cache, like every other store. Read from localStorage
+         alone, a ledger that had spilled to memory + IndexedDB read as EMPTY,
+         and the next status set would have saved (and pushed to Box) an empty
+         ledger with one cell in it. */
+      const raw = cacheGet(REVENUE_KEY);
       if (!raw) return defaultRevenue();
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== 'object') return defaultRevenue();
