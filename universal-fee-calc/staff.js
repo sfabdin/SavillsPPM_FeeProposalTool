@@ -1136,6 +1136,56 @@
      NOT flagged — only overlapping windows are. Two genuine concurrent roles
      are possible too, which is exactly why this REPORTS and never deletes:
      the rows are shown with their overlap so a human decides. */
+  /* ---------- AWARDED SYNC ----------
+     A fee project moves to Won / Active / Closed in the fee tool, but the
+     staffing rows on it were entered as Pursuit · Opportunity and nothing
+     moves them — so firm bandwidth leaves them out and Insights still counts
+     them as pursuit exposure. awardMismatches() lists those rows, grouped by
+     project, each with what to do:
+       award   — no awarded row for that person covers it: flip it to Active · Awarded
+       remove  — the person already holds an awarded row on the project that
+                 covers this window: the pursuit row was left behind, and
+                 flipping it would count them twice
+       review  — an awarded row overlaps part of it: a person has to decide
+     markAwarded() applies award / remove through the ordinary verbs, so the
+     write guard and the change log see every row. */
+  const isPursuitRow = (a) => a.status === 'Pursuit' || a.type === 'Opportunity';
+  function awardMismatches() {
+    const S2 = window.UFC_Store;
+    const booked = (S2 && S2.BOOKED_STATUSES) || new Set(['won', 'active', 'closed']);
+    const all = readDb().allocations || [];
+    const byFee = {};
+    all.forEach(a => {
+      if (!a || !a.feeId || !isPursuitRow(a) || !a.start) return;
+      if (!inView(a.personId)) return;
+      const d = describeKey('fee:' + a.feeId);
+      if (d.missing || !booked.has(d.status)) return;
+      const firm = all.filter(b => b !== a && b.feeId === a.feeId && b.personId === a.personId && !isPursuitRow(b) && b.start
+        && b.start <= allocEnd(a) && a.start <= allocEnd(b));
+      const covers = firm.find(b => b.start <= a.start && allocEnd(b) >= allocEnd(a));
+      const row = { alloc: a, action: covers ? 'remove' : firm.length ? 'review' : 'award', firm: covers || firm[0] || null };
+      const g = byFee[a.feeId] || (byFee[a.feeId] = { feeId: a.feeId, project: d.label, client: d.client || a.client || '', status: d.status, rows: [] });
+      g.rows.push(row);
+    });
+    return Object.values(byFee).sort((x, y) => x.project.localeCompare(y.project));
+  }
+  /** Apply the award sync to the given allocation ids (default: every
+      award/remove row awardMismatches() finds). Review rows are never touched.
+      Returns { awarded, removed, skipped } — skipped = refused by the guard. */
+  function markAwarded(ids) {
+    const want = ids ? new Set(ids) : null;
+    const out = { awarded: 0, removed: 0, skipped: 0 };
+    awardMismatches().forEach(g => g.rows.forEach(r => {
+      if (r.action === 'review') return;
+      if (want && !want.has(r.alloc.id)) return;
+      try {
+        if (r.action === 'remove') { deleteAllocation(r.alloc.id); out.removed++; }
+        else { saveAllocation(Object.assign({}, r.alloc, { status: 'Active', type: 'Awarded' })); out.awarded++; }
+      } catch (e) { if (e && e.writeGuard) out.skipped++; else throw e; }
+    }));
+    return out;
+  }
+
   function duplicateAllocations() {
     const db = readDb();
     const groups = {};
@@ -3690,7 +3740,7 @@
     // the fee-keyed model
     INTERNAL_LINES, INTERNAL_ORDER, allocKey, keyParts, describeKey, keyForRef, labelIndex, planProjects, projectRefToTarget, resolveClockify, actualsIndex, clockifyNamesFor, unmappedClockify, clockifyProjectRows, legacyProjects, retargetLegacy, placeName, splitShares, sfHit, resolveLegacyName, pickFeeId, migrateToFeeKeys, ensureModel,
     mappingFlags, flagMapping, clearMappingFlag, unclaimedClockifyProjects, claimClockifyForFee, applyMappingSeeds, MAPPING_SEEDS, mergePeople, surnameSimilarity, applyCleanupSeed, applyCleanupSeeds, CLEANUP_SEEDS,
-    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, setPersonPlaceholder, isPlaceholderPerson, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
+    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, awardMismatches, markAwarded, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, setPersonPlaceholder, isPlaceholderPerson, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
     allocationsForFeeProject, shiftAllocationsForFeeProject, pendingContractShifts,
     // clockify
     analyzeClockify, commitClockify, clearActuals,

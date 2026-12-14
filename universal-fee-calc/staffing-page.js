@@ -99,6 +99,8 @@
     bridgeGroup: 'client',                                  // the bridge reads grouped: client · revenue leader · project
     bridgeGroupsOpen: new Set(),                            // which groups are unfolded (survives every re-render)
     dupOpen: false,                                         // "double-counted allocations" stays open while you work through it
+    awardOpen: false,                                       // "awarded, still staffed as pursuit" card: unfolded to pick rows
+    awardSkip: new Set(),                                   // allocation ids unticked in that card
     allocSort: { key: 'project', dir: 1 },                  // the allocations log: click a column to sort, again to flip
   };
 
@@ -393,6 +395,72 @@
         </div>`).join('')}
       </div>
     </details>`;
+  }
+
+  /* Awarded in the fee tool, still Pursuit · Opportunity in staffing. Those
+     rows drop out of firm bandwidth and read as pursuit exposure, so the
+     staffing picture lags every award. One button brings them all across;
+     unfold to untick a row or see why a row is left for a person. */
+  function awardSectionHtml() {
+    const groups = S.awardMismatches();
+    if (!groups.length) return '';
+    const rows = groups.reduce((n, g) => n + g.rows.length, 0);
+    const doable = groups.reduce((n, g) => n + g.rows.filter(r => r.action !== 'review' && !state.awardSkip.has(r.alloc.id)).length, 0);
+    const win = (a) => S.ymLabel(a.start) + (a.end && a.end !== a.start ? ' – ' + S.ymLabel(a.end) : (a.end ? '' : ' → open'));
+    const ACT = {
+      award: '<span class="mv-chip" style="background:#e7f0ee;color:#0E7C7B;font-weight:700">→ Active · Awarded</span>',
+      remove: '<span class="mv-chip" style="background:#fbe9ea;color:#b3151b;font-weight:700" title="This person already holds an awarded row on the project covering these months — flipping this one would count them twice">remove — left behind</span>',
+      review: '<span class="mv-chip" style="background:#fdf3d7;color:#8a6d00;font-weight:700" title="An awarded row for this person overlaps part of this window — edit one of them by hand">review by hand</span>',
+    };
+    return `<details id="award-roll" ${state.awardOpen ? 'open' : ''} style="background:#fff;border:1px solid rgba(37,39,58,0.12);border-left:4px solid var(--sav-teal);margin-bottom:14px">
+      <summary style="list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:11px 16px">
+        <span style="font-family:var(--font-display);font-weight:700;font-size:13px;color:var(--sav-navy)">🏆 Awarded projects still staffed as pursuit</span>
+        <span class="mv-chip" style="background:var(--sav-teal);color:#fff;font-weight:800">${groups.length} project${groups.length === 1 ? '' : 's'} · ${rows} row${rows === 1 ? '' : 's'}</span>
+        <span class="grow"></span>
+        <span class="note-txt">click to review</span>
+        <button class="btn btn-primary" id="award-all" style="padding:5px 12px;font-size:12px" ${doable ? '' : 'disabled'}>Update ${doable} row${doable === 1 ? '' : 's'} to awarded</button>
+      </summary>
+      <div style="padding:0 16px 12px">
+        <div class="note-txt" style="margin:0 0 8px">These projects are Won, Active or Closed in the fee tool, but their staffing rows are still Pursuit · Opportunity, so firm bandwidth leaves them out. <b>Update</b> sets them to Active · Awarded. A pursuit row whose person already has an awarded row covering the same months is removed instead, so they are not counted twice. Untick anything you want to leave as it is.</div>
+        ${groups.map(g => `<div style="border-bottom:1px dashed rgba(37,39,58,0.12);padding:8px 0">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:5px">
+            <span style="font-weight:600">${esc(g.project)}</span>
+            <span class="mv-chip" style="background:#e7f0ee;color:#0E7C7B;font-weight:700">${esc(STORE.STATUS_LABELS[g.status] || g.status)} in the fee tool</span>
+          </div>
+          <table class="dt" style="max-width:860px"><thead><tr><th style="width:28px"></th><th>Person</th><th>Window</th><th class="num">%</th><th>Now</th><th>Will become</th><th></th></tr></thead><tbody>
+          ${g.rows.map(r => { const a = r.alloc; const p = S.getPerson(a.personId) || {}; return `<tr>
+            <td>${r.action === 'review' ? '' : `<input type="checkbox" data-award-tick="${esc(a.id)}" ${state.awardSkip.has(a.id) ? '' : 'checked'}>`}</td>
+            <td>${esc(p.name || a.personName || a.personId)}</td>
+            <td>${esc(win(a))}</td>
+            <td class="num">${Math.round(parseFloat(a.pct) || 0)}%</td>
+            <td class="note-txt">${esc(a.status || '')}${a.type ? ' · ' + esc(a.type) : ''}</td>
+            <td>${ACT[r.action]}${r.firm ? `<div class="vmini">awarded row: ${esc(win(r.firm))} at ${Math.round(parseFloat(r.firm.pct) || 0)}%</div>` : ''}</td>
+            <td><button class="btn btn-ghost" style="padding:4px 10px;font-size:11px" data-award-edit="${esc(a.id)}">Edit</button></td>
+          </tr>`; }).join('')}
+          </tbody></table>
+        </div>`).join('')}
+      </div>
+    </details>`;
+  }
+  function wireAward() {
+    const roll = $('#award-roll'); if (!roll) return;
+    roll.ontoggle = () => { state.awardOpen = roll.open; };
+    $$('#award-roll [data-award-tick]').forEach(cb => cb.onchange = () => { if (cb.checked) state.awardSkip.delete(cb.dataset.awardTick); else state.awardSkip.add(cb.dataset.awardTick); renderAllocations(); });
+    $$('#award-roll [data-award-edit]').forEach(b => b.onclick = () => openAllocModal(b.dataset.awardEdit));
+    const all = $('#award-all');
+    if (all) all.onclick = (e) => {
+      e.preventDefault(); e.stopPropagation();
+      const ids = [];
+      S.awardMismatches().forEach(g => g.rows.forEach(r => { if (r.action !== 'review' && !state.awardSkip.has(r.alloc.id)) ids.push(r.alloc.id); }));
+      if (!ids.length) return;
+      const res = S.markAwarded(ids);
+      renderAll();
+      const bits = [];
+      if (res.awarded) bits.push(res.awarded + ' row' + (res.awarded === 1 ? '' : 's') + ' set to Active · Awarded');
+      if (res.removed) bits.push(res.removed + ' left-behind pursuit row' + (res.removed === 1 ? '' : 's') + ' removed');
+      if (res.skipped) bits.push(res.skipped + ' skipped (not your project)');
+      toast((bits.join(', ') || 'Nothing changed') + '.');
+    };
   }
 
   function bridgeSectionHtml() {
@@ -729,8 +797,8 @@
     });
     const table = list.length ? `<table class="dt"><thead><tr>${th('client', 'Client')}${th('project', 'Project')}${th('person', 'Person')}${th('status', 'Status')}${th('window', 'Window')}${th('pct', hrsMode() ? 'Alloc · h/mo' : 'Alloc', 'num')}${th('note', 'Note / decision')}<th></th></tr></thead><tbody>${body}</tbody></table>`
       : `<div class="empty">No allocations match. <a href="#" id="al-clear">Clear filters</a></div>`;
-    $('#p-allocations').innerHTML = legacySectionHtml() + dupAllocSectionHtml() + bridgeSectionHtml() + leaveSectionHtml() + toolbar + table;
-    wireBridge(); wireLegacy('#p-allocations', renderAll);
+    $('#p-allocations').innerHTML = awardSectionHtml() + legacySectionHtml() + dupAllocSectionHtml() + bridgeSectionHtml() + leaveSectionHtml() + toolbar + table;
+    wireAward(); wireBridge(); wireLegacy('#p-allocations', renderAll);
     const la = $('#leave-add');
     if (la) la.onclick = () => openAllocModal(null, { title: 'Log a leave of absence', project: 'Leaves of Absence', client: 'Internal', pct: 100, note: 'Leave of absence' });
 
@@ -1672,7 +1740,25 @@
       if (preset.pct != null) $('#am-pct').value = preset.pct;
       if (preset.note != null) $('#am-note').value = preset.note;
     }
+    updateAwardHint();
     $('#alloc-modal').classList.add('open');
+  }
+  /* The prompt in the modal: the project picked is awarded in the fee tool
+     but the row is still marked Pursuit / Opportunity. One click fixes the
+     two selects; nothing is saved until Save. */
+  function updateAwardHint() {
+    const box = $('#am-award'); if (!box) return;
+    const pursuit = $('#am-status').value === 'Pursuit' || $('#am-type').value === 'Opportunity';
+    let status = '';
+    if (pursuit) {
+      const fee = allocFeePick($('#am-project').value);
+      if (fee) status = (fee.p.project || {}).status || '';
+      else if (state.editingAlloc) { const cur = S.listAllocations().find(x => x.id === state.editingAlloc); const p = cur && cur.feeId && STORE.getProject ? STORE.getProject(cur.feeId) : null; status = (p && p.project && p.project.status) || ''; }
+    }
+    if (!pursuit || !STORE.BOOKED_STATUSES.has(status)) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = `<div style="padding:8px 12px;background:#e7f0ee;border-left:3px solid var(--sav-teal);display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>🏆 This project is <b>${esc(STORE.STATUS_LABELS[status] || status)}</b> in the fee tool, but this row is still marked as a pursuit.</span><button type="button" class="btn btn-primary" id="am-award-set" style="padding:4px 12px;font-size:12px">Set to Active · Awarded</button></div>`;
+    $('#am-award-set').onclick = () => { $('#am-status').value = 'Active'; $('#am-type').value = 'Awarded'; updateAwardHint(); };
   }
   function closeAllocModal() { $('#alloc-modal').classList.remove('open'); state.editingAlloc = null; }
   /** Fee projects a new allocation may be filed under: every live parent for
@@ -3173,6 +3259,8 @@
     buildIdentityBar();
     if (viewMode === 'leader') { renderLeader(); return; }
     renderCounts(); renderFreshness(); renderShiftBanner(); renderActive();
+    // the step tiles above the tabs (staffing-shell.js) count rows too — keep them in step with an edit
+    try { document.dispatchEvent(new CustomEvent('ufc:staff-rendered')); } catch (e) {}
   }
 
   /* ---- Pending schedule shifts — the people must follow the contract ----
@@ -3266,6 +3354,7 @@
     $$('#tabs .tab').forEach(t => t.onclick = () => setTab(t.dataset.tab));
     $('#am-close').onclick = closeAllocModal; $('#am-cancel').onclick = closeAllocModal; $('#am-save').onclick = saveAllocModal;
     $('#am-project').addEventListener('change', () => { const fee = allocFeePick($('#am-project').value); if (fee && !$('#am-client').value.trim()) $('#am-client').value = fee.client; });
+    ['#am-project', '#am-status', '#am-type'].forEach(sel => { const el = $(sel); el.addEventListener('change', updateAwardHint); el.addEventListener('input', updateAwardHint); });
     $('#alloc-modal').onclick = (e) => { if (e.target.id === 'alloc-modal') closeAllocModal(); };
     wireMailModal();
     renderAll();

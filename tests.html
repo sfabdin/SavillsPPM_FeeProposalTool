@@ -1891,6 +1891,57 @@
       return true;
     });
 
+    test('Staffing · awarded sync', 'pursuit rows on an awarded fee project are found, flipped, and a left-behind twin is removed', () => {
+      freshTrail();
+      const bad = []; const check = (ok, label) => { if (!ok) bad.push(label); };
+      const won = S.saveProject(base({ project: { name: 'Award Sync Won', client: 'Acme', status: 'won' } }));
+      const pur = S.saveProject(base({ project: { name: 'Award Sync Still Pursuing', client: 'Acme', status: 'submitted' } }));
+      const P = { personId: 'stp_jane', personName: 'Jane Tester', client: 'Acme', pct: 40 };
+      const ids = ['aw_flip', 'aw_firm', 'aw_twin', 'aw_part', 'aw_open', 'aw_bob'];
+      document.dispatchEvent(new CustomEvent('ufc:remote-updated', { detail: { projects: true } }));
+      try {
+        ST.saveAllocation(Object.assign({ id: 'aw_flip', feeId: won.id, project: 'x', status: 'Pursuit', type: 'Opportunity', start: '2027-01', end: '2027-03' }, P));
+        ST.saveAllocation(Object.assign({ id: 'aw_firm', feeId: won.id, project: 'x', status: 'Active', type: 'Awarded', start: '2027-06', end: '2027-12' }, P));
+        ST.saveAllocation(Object.assign({ id: 'aw_twin', feeId: won.id, project: 'x', status: 'Pursuit', type: 'Opportunity', start: '2027-07', end: '2027-09' }, P));
+        ST.saveAllocation(Object.assign({ id: 'aw_part', feeId: won.id, project: 'x', status: 'Active', type: 'Opportunity', start: '2027-11', end: '2028-02' }, P));
+        ST.saveAllocation(Object.assign({ id: 'aw_open', feeId: pur.id, project: 'x', status: 'Pursuit', type: 'Opportunity', start: '2027-01', end: '2027-03' }, P));
+        ST.saveAllocation({ id: 'aw_bob', personId: 'stp_bob', personName: 'Bob Tester', feeId: won.id, project: 'x', client: 'Acme', status: 'Pursuit', type: 'Opportunity', start: '2027-01', end: '2027-02', pct: 20 });
+        const g = ST.awardMismatches();
+        const mine = g.find(x => x.feeId === won.id);
+        check(mine && mine.status === 'won', 'the won project is listed');
+        check(!g.some(x => x.feeId === pur.id), 'a project still in pursuit is not listed');
+        const act = {}; (mine ? mine.rows : []).forEach(r => { act[r.alloc.id] = r.action; });
+        check(act.aw_flip === 'award', 'a lone pursuit row is flipped (' + act.aw_flip + ')');
+        check(act.aw_twin === 'remove', 'a pursuit row covered by an awarded row is removed (' + act.aw_twin + ')');
+        check(act.aw_part === 'review', 'a pursuit row only partly covered is left for a person (' + act.aw_part + ')');
+        check(!('aw_firm' in act), 'an awarded row is not listed');
+        check(ST.personLoad('stp_jane', '2027-02', { includePursuit: false }) === 0, 'before: the pursuit row is out of firm load');
+        // only some rows ticked: bob's row stays as it is
+        ST.setWriteGuard((kind, row) => row.personId === 'stp_bob' ? 'not yours' : null);
+        let res;
+        try { res = ST.markAwarded(); } finally { ST.setWriteGuard(null); }
+        check(res.awarded === 1 && res.removed === 1 && res.skipped === 1, 'counts: ' + JSON.stringify(res));
+        const rows = ST.listAllocations();
+        const flip = rows.find(a => a.id === 'aw_flip');
+        check(flip && flip.status === 'Active' && flip.type === 'Awarded', 'the lone row is now Active · Awarded');
+        check(!rows.some(a => a.id === 'aw_twin'), 'the left-behind twin is gone');
+        check(rows.find(a => a.id === 'aw_part').type === 'Opportunity', 'the review row is untouched');
+        check(rows.find(a => a.id === 'aw_open').status === 'Pursuit', 'the row on a live pursuit is untouched');
+        check(rows.find(a => a.id === 'aw_bob').status === 'Pursuit', 'a row the guard refuses is untouched');
+        check(ST.personLoad('stp_jane', '2027-02', { includePursuit: false }) === 40, 'after: the flipped row counts in firm load');
+        check(trail('staff-alloc').some(e => (e.meta.changes || []).some(c => c.field === 'Status' && c.to === 'Active')), 'the flip is in the change log');
+        check(trail('staff-alloc-remove').length === 1, 'the removal is in the change log');
+        // a picked subset only touches what was picked
+        ST.saveAllocation(Object.assign({ id: 'aw_flip', feeId: won.id, project: 'x', status: 'Pursuit', type: 'Opportunity', start: '2027-01', end: '2027-03' }, P));
+        const r2 = ST.markAwarded(['aw_bob']);
+        check(r2.awarded === 1 && ST.listAllocations().find(a => a.id === 'aw_flip').status === 'Pursuit', 'markAwarded(ids) leaves unpicked rows: ' + JSON.stringify(r2));
+      } finally {
+        ids.forEach(id => { try { ST.deleteAllocation(id); } catch (e) {} });
+        S.deleteProject(won.id); S.deleteProject(pur.id);
+      }
+      return bad.length ? bad.join(' · ') : true;
+    });
+
     test('Staffing · roster', 'spelling drift on a surname is the same person; a different surname is not', () => {
       const ok = [['Nora Hasan', 'Nora Hassan'], ['Zac Sargent', 'Zac Sargeant'], ['Beatriz dePaulis', 'Beatriz De Paulis'], ['Joe Guarnieri', 'Joseph Guarneri'], ['Anthony Malozzi', 'Anthony Mallozzi']];
       const bad = [['Chris Scala', 'Chris Hocker'], ['Nora Hasan', 'Mora Hasan'], ['Ian Lee', 'Ian Wach'], ['Alex He', 'Alex Hu'], ['Zed Newman', 'Zachary Newmanski']];

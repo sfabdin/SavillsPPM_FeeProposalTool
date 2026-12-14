@@ -73,6 +73,7 @@
     const tabs = $('#tabs'); if (!tabs) return;
     new MutationObserver(() => { const t = activeTab(); if (t && !DATA[t]) remember(t); render(); }).observe(tabs, { attributes: true, subtree: true, attributeFilter: ['class'] });
     document.addEventListener('ufc:remote-updated', render);
+    document.addEventListener('ufc:staff-rendered', render);
     // first landing: what was open last time, else the first view in the flow
     const want = remembered() || 'allocations';
     if (activeTab() !== want) go(want); else render();
