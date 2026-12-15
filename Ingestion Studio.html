@@ -118,6 +118,7 @@
   .mode-toggle button { font-family: var(--font-display); font-weight: 700; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; padding: 11px 20px; background: #fff; border: 0; border-right: 1px solid var(--hair-strong); cursor: pointer; color: var(--sav-steel); }
   .mode-toggle button:last-child { border-right: 0; }
   .mode-toggle button.active { background: var(--sav-navy); color: #fff; }
+  .mode-toggle[hidden], .mode-toggle button[hidden] { display: none; }
 
   /* Revenue import (bulk) */
   table.ri { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 14px; }
@@ -163,9 +164,9 @@
     </div>
   </header>
 
-  <div class="mode-toggle" role="group" aria-label="Ingestion mode">
+  <div class="mode-toggle" role="group" aria-label="Ingestion mode" hidden>
     <button type="button" class="active" data-mode="single">Single project</button>
-    <button type="button" data-mode="bulk">Revenue projections (bulk)</button>
+    <button type="button" data-mode="bulk" hidden>Revenue projections (bulk)</button>
   </div>
 
   <div id="mode-single">
@@ -357,38 +358,54 @@
 <script src="universal-fee-calc/confirm-widget.js"></script>
 <script src="universal-fee-calc/nav.js"></script>
 <script>
-  // ---- Access gate (fail-closed) ----------------------------------------
-  // The nav hides this page from non-admins, but hiding a link is not access
-  // control: this tool writes bulk data into the live store, so the page
-  // itself must check. Mirrors the allowlist pattern on Staffing/Profitability
-  // (via STORE.isAdmin, same as Import Small Works / Rate Reconciliation).
+  // ---- Access (December 2026) ---------------------------------------------
+  // Single-project ingestion is open to everyone: it only ever CREATES a new
+  // record, the same thing "+ New Project" does, and the Claude extract call
+  // is already checked server-side (api/_auth.js requireCollaborator).
+  //
+  // Bulk mode stays admin-only (STORE.isAdmin, or a TOOL_GRANTS entry for
+  // this page). It diffs the workbook against the WHOLE book and can rewrite
+  // revenue on, rename, and remove projects the person doesn't own, so it
+  // fails closed: the toggle starts hidden, the panel never opens without a
+  // positive identity check, and ?mode=bulk (the Import Revenues redirect)
+  // is refused with a note for everyone else.
+  const bulkBtn = document.querySelector('.mode-toggle button[data-mode="bulk"]');
+  const modeToggle = document.querySelector('.mode-toggle');
+  bulkBtn.hidden = true;
+  modeToggle.hidden = true;
+  let bulkAllowed = false;
+
+  function setMode(mode) {
+    if (mode === 'bulk' && !bulkAllowed) mode = 'single';
+    document.querySelectorAll('.mode-toggle button').forEach(x => x.classList.toggle('active', x.dataset.mode === mode));
+    document.getElementById('mode-single').hidden = mode !== 'single';
+    document.getElementById('mode-bulk').hidden = mode !== 'bulk';
+  }
+  document.querySelectorAll('.mode-toggle button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
   (window.ufcReady && window.ufcReady.then ? window.ufcReady
     : new Promise(r => { if (document.readyState !== 'loading') r(); else document.addEventListener('DOMContentLoaded', r); })
   ).then(() => {
     const S = window.UFC_Store;
-    const u = S && S.getCurrentUser ? S.getCurrentUser() : null;
-    if (S && S.isAdmin && S.isAdmin(u)) return;
-    document.querySelector('.wrap').innerHTML = `
-      <header class="head">
-        <img class="logo" src="design-system/assets/savills_logo.png" alt="Savills">
-        <div><h1>Ingestion Studio</h1></div>
-      </header>
-      <div style="padding:70px 40px;text-align:center">
-        <div style="font-family:var(--font-display);font-weight:800;font-size:20px;color:var(--sav-navy);margin-bottom:10px">This tool is admin-only.</div>
-        <div style="max-width:460px;margin:0 auto;line-height:1.6;color:var(--sav-steel)">You're signed in as <strong>${(u && u.username ? String(u.username) : '(no identity)').replace(/[&<>"]/g, '')}</strong>, which isn't on the admin list. Ingestion writes project records for everyone — if you need something imported, contact Sarah Abdin.</div>
-        <div style="margin-top:22px"><a href="Fee Generator.html" class="btn" style="text-decoration:none">System home</a></div>
-      </div>`;
+    let ok = false;
+    try {
+      const u = S && S.getCurrentUser ? S.getCurrentUser() : null;
+      ok = !!(u && S && ((S.isAdmin && S.isAdmin(u)) || (S.canUseTool && S.canUseTool('Ingestion Studio.html', u))));
+    } catch (e) { ok = false; }
+    bulkAllowed = ok;
+    bulkBtn.hidden = !ok;
+    modeToggle.hidden = !ok;
+    const wantsBulk = new URLSearchParams(location.search).get('mode') === 'bulk';
+    if (wantsBulk && ok) setMode('bulk');
+    else if (wantsBulk) {
+      const note = document.createElement('p');
+      note.className = 'intro';
+      note.id = 'bulk-refused';
+      note.style.cssText = 'border-left:3px solid var(--sav-yellow);padding-left:12px';
+      note.textContent = 'The bulk revenue-projections import is admin-only, because it can change every project in the book. If you need a workbook imported, send it to Sarah Abdin. You can still bring in a single proposal below.';
+      document.getElementById('mode-single').prepend(note);
+    }
   });
-
-  document.querySelectorAll('.mode-toggle button').forEach(b => b.addEventListener('click', () => {
-    document.querySelectorAll('.mode-toggle button').forEach(x => x.classList.remove('active'));
-    b.classList.add('active');
-    document.getElementById('mode-single').hidden = b.dataset.mode !== 'single';
-    document.getElementById('mode-bulk').hidden = b.dataset.mode !== 'bulk';
-  }));
-  if (new URLSearchParams(location.search).get('mode') === 'bulk') {
-    document.querySelector('.mode-toggle button[data-mode="bulk"]').click();
-  }
 </script>
 </body>
 </html>

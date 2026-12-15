@@ -548,6 +548,22 @@
       assumptions: STORE.defaultAssumptions({ escalation: 3.0, industryAdj: 20, billingMode: p.billingMode || 'phase', catalogBaseYear: CATALOG.baseYear }),
       source: { type: 'ingest', name: p.sourceName || 'pasted', extractedTotalFee: p.totalFee, oneTimeDiscount: p.oneTimeDiscount ?? null, ingestedAt: new Date().toISOString() },
     };
+    /* The studio is open to everyone (Dec 2026), and a member only sees the
+       projects they own. A record saved with no lead would be invisible to the
+       person who just ingested it, and the calculator would wall them out on
+       the redirect below. So a member who can't see every project becomes its
+       lead when the leaders directory knows them, and otherwise gets a
+       per-project access grant on their login. */
+    try {
+      const u = STORE.getCurrentUser ? STORE.getCurrentUser() : null;
+      if (u && STORE.seesAllProjects && !STORE.seesAllProjects(u)) {
+        const me = STORE.resolveLeader && (STORE.resolveLeader(u.username) || STORE.resolveLeader(u.name));
+        if (me) { record.project.leadId = me.id; record.project.lead = me.displayName || u.name || ''; }
+        if ((!STORE.userOwnsProject || !STORE.userOwnsProject(record, u)) && u.username) {
+          record.project.accessGrant = String(u.username).trim().toLowerCase();
+        }
+      }
+    } catch (e) { /* ownership is a convenience; the save still goes ahead */ }
     const saved = STORE.saveProject(record);
     window.location.href = 'Universal Fee Calculator.html?id=' + encodeURIComponent(saved.id);
   }

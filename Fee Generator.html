@@ -615,14 +615,14 @@ details.man:not([open]) .man-toggle::after{content:"How to use"}
 </details>
 
 <details class="man">
-<summary><span class="man-ix">10</span><span class="man-title">Ingestion Studio &amp; imports (admin)</span><span class="man-toggle"></span></summary>
+<summary><span class="man-ix">10</span><span class="man-title">Ingestion Studio &amp; imports</span><span class="man-toggle"></span></summary>
 <div class="man-body">
 <ol>
 <li>In the <strong>Ingestion Studio</strong>, drop a proposal (.xlsx / .csv / .pdf) or paste a fee matrix. Files parse in the browser; PDFs can be extracted with Claude.</li>
 <li>It pulls project meta, phases, discounts and the roster — people, titles, project roles, groups, allocations and rates — and <strong>back-maps each rate to the closest title and tier</strong>.</li>
 <li>Every rate is checked against the grid band <strong>[cost floor ↔ rack]</strong>. Below-floor and out-of-range rows are badged; review and fix inline.</li>
 <li><strong>Create project</strong> saves the record and opens it in the calculator to fine-tune allocations and reconcile to the fee.</li>
-<li>For bulk priming, the studio's <strong>bulk mode</strong> (Import Revenues) loads the Detailed Revenues sheet (monthly dollars, staffing later) and <strong>Import Small Works</strong> reconciles the pass-through book against its monthly export.</li>
+<li><em>Admin only:</em> for bulk priming, the studio's <strong>bulk mode</strong> (Import Revenues) loads the Detailed Revenues sheet (monthly dollars, staffing later) and <strong>Import Small Works</strong> reconciles the pass-through book against its monthly export.</li>
 </ol>
 <div class="man-tip"><strong>Fee but no roster?</strong> The studio seeds a starter team at grid rates — then use Fit to target in the calculator to land the number.</div>
 </div>

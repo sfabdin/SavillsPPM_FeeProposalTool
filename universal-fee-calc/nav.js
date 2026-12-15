@@ -24,6 +24,8 @@
       desc: 'Start a new fee proposal in the Fee Calculator — team, rates, phases, monthly schedule.' },
     { href: 'Projects Index.html',           label: 'Projects Index',      group: 'Pursue & price',
       desc: 'Every proposal and project in one place — search, filter, and open.' },
+    { href: 'Ingestion Studio.html',         label: 'Ingestion Studio',    group: 'Pursue & price',
+      desc: 'Turn an existing proposal into a project record: paste or upload a fee matrix or proposal document, check every rate against the grid, then open it in the calculator. (Admins also get the bulk revenue-workbook import here.)' },
     { href: 'Benchmarking Dashboard.html',   label: 'Benchmarking',        group: 'Pursue & price',
       desc: 'Benchmark a proposal against a cohort, or compare up to five side by side — fee, team mix, rates, scope.' },
     { href: 'Proposal Analytics.html',       label: 'Proposal Analytics',  group: 'Pursue & price',
@@ -53,8 +55,6 @@
     { href: 'Revenue Leader Guide.html',     label: 'Revenue Leader Guide', group: 'Keep it clean',
       desc: 'What a revenue leader is asked to do each month, page by page.' },
     // ── Admin — keeping the data right ──
-    { href: 'Ingestion Studio.html',         label: 'Ingestion Studio',    group: 'Admin', admin: true,
-      desc: 'One door for ingestion: paste or upload a single proposal document, or switch to bulk mode to import the projections workbook full-book-vs-full-book with a diff of every row before anything lands.' },
     { href: 'Bulk Editor.html',              label: 'Bulk Editor (Excel)', group: 'Admin', admin: true,
       desc: 'Superuser only — export the whole project book to Excel, scrub it (including rosters and monthly revenue), and put it back with a full diff. Includes the maintenance lock that pauses everyone else’s saves while you work.' },
     { href: 'Rate Grid Reconciliation.html', label: 'Rate Reconciliation', group: 'Admin', admin: true,
