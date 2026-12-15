@@ -81,7 +81,7 @@ const LABELS = [
   [/^first\s*name$/i, 'firstName'], [/^last\s*name$/i, 'lastName'], [/^(preferred|nick)\s*name$/i, 'preferredName'],
   [/^(full|display|employee)\s*name$|^name$/i, 'displayName'], [/^work\s*e-?mail$/i, 'workEmail'], [/^(job\s*)?title$/i, 'jobTitle'],
   [/^department$/i, 'department'], [/^division$/i, 'division'], [/^location$/i, 'location'],
-  [/^(reports\s*to|supervisor|manager)$/i, 'supervisor'], [/^(reports\s*to|supervisor)\s*e-?mail$/i, 'supervisorEmail'],
+  [/^(reports\s*to|reporting\s*to|supervisor|manager)$/i, 'supervisor'], [/^(reports\s*to|supervisor)\s*e-?mail$/i, 'supervisorEmail'],
 ];
 function relabel(report, rows) {
   const map = {};
