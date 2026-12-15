@@ -52,7 +52,7 @@
   function cleanName(n) { return String(n || '').replace(/\[new hire\]/ig, '').trim().replace(/\s+/g, ' '); }
   /* Known name changes — old name (normalized) → current name. Applied at seed,
      re-import, and match time so both names resolve to ONE person. */
-  const NAME_ALIASES = { 'sarah alim': 'Sarah Abdin', 'anastasia long': 'Tasia Long' };
+  const NAME_ALIASES = { 'sarah alim': 'Sarah Abdin', 'anastasia long': 'Tasia Long', 'majd khoury': 'Jay Khoury' };   // BambooHR legal name → the name the firm uses
   function canonicalName(n) { const c = cleanName(n); return NAME_ALIASES[c.toLowerCase()] || c; }
   function nkey(s) { return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
   /** Tolerant name match (surname fallback), mirrors the fee store. */
@@ -641,11 +641,11 @@
     const d = drop || {}; const people = {}; const low = (v) => String(v || '').trim().toLowerCase();
     (d.people || []).forEach(p => {
       const e = low(p.email); if (!e) return;
-      people[e] = { id: String(p.id || ''), name: cleanName(p.name), email: e, title: String(p.title || '').trim(), department: String(p.department || '').trim(), division: String(p.division || '').trim(), location: String(p.location || '').trim(),
+      people[e] = { id: String(p.id || ''), name: cleanName(p.name), legalName: cleanName(p.legalName || ''), email: e, title: String(p.title || '').trim(), department: String(p.department || '').trim(), division: String(p.division || '').trim(), location: String(p.location || '').trim(),
         supervisorEmail: low(p.supervisorEmail), supervisor: String(p.supervisor || '').trim(), status: String(p.status || '').trim(), hireDate: String(p.hireDate || '').slice(0, 10) };
     });
     const db = readDb();
-    db.org = { pulledAt: String(d.pulledAt || ''), source: String(d.source || 'bamboohr'), takenAt: new Date().toISOString(), count: Object.keys(people).length, people };
+    db.org = { pulledAt: String(d.pulledAt || ''), source: String(d.source || 'bamboohr'), takenAt: new Date().toISOString(), count: Object.keys(people).length, unresolved: (d.unresolvedSupervisors || []).map(String).slice(0, 50), people };
     writeDb(db); _orgMatch = null;
     try { const S2 = window.UFC_Store; if (S2 && S2.logSystem) S2.logSystem('staff-org', { pulledAt: db.org.pulledAt, people: db.org.count, source: db.org.source }); } catch (e) {}
     return db.org;
@@ -671,7 +671,7 @@
     const byOrgEmail = {}, byPerson = {}, unmatched = [];
     Object.values(orgDb().people).forEach(op => {
       let pid = byEmail[op.email];
-      if (!pid) { const hit = roster.find(p => !p.isPool && namesMatch(p.name, op.name)); if (hit) pid = hit.id; }
+      if (!pid) { const hit = roster.find(p => !p.isPool && (namesMatch(p.name, op.name) || (op.legalName && namesMatch(p.name, op.legalName)))); if (hit) pid = hit.id; }
       if (pid) { byOrgEmail[op.email] = pid; byPerson[pid] = op.email; } else unmatched.push(op);
     });
     const rosterUnmatched = roster.filter(p => !byPerson[p.id] && !p.isPool && p.active !== false);
@@ -691,7 +691,7 @@
     const self = e && listPeople().find(p => !p.isPool && personEmail(p).email === e);
     if (self && m.byPerson[self.id]) return orgPerson(m.byPerson[self.id]);
     const nm = String(name || '').trim(); if (!nm) return null;
-    const hits = Object.values(orgDb().people).filter(op => namesMatch(op.name, nm));
+    const hits = Object.values(orgDb().people).filter(op => namesMatch(op.name, nm) || (op.legalName && namesMatch(op.legalName, nm)));
     return hits.length === 1 ? hits[0] : null;
   }
   function teamPeople(email, name) {
