@@ -3,6 +3,7 @@
 // scheduled handler refuses a call without the cron secret.
 import { buildDrop, actualsCsv, latenessCsv, usersCsv, projectsCsv, normMonth } from '../api/_clockify.js';
 import handler from '../api/clockify-daily.js';
+import { normalizeOrg, fetchOrg } from '../api/_bamboo.js';
 
 let checks = 0, fails = 0;
 const ck = (name, ok, detail) => { checks++; if (!ok) { fails++; console.log('  FAIL ' + name + (detail ? '   [' + detail + ']' : '')); } else console.log('  ok   ' + name); };
@@ -72,6 +73,21 @@ let r4 = res(); await handler({ headers: { authorization: 'Bearer s3cret' } }, r
     globalThis.fetch = async (url, o) => /users\/me/.test(url) ? json({ login: 'someone@gmail.com' }) : fakeFetch(url, o);
     const r2 = res(); await handler({ query: { pull: '1' }, headers: { authorization: 'Bearer outsider' } }, r2);
     ck('?pull=1 refuses a non-Savills account', r2.code === 403, JSON.stringify(r2.body));
+  } finally { globalThis.fetch = realFetch; } }
+// BambooHR: a saved report with names only (the "BW" report) still makes a tree.
+{ const bw = { fields: [{ id: 'firstName', name: 'First Name' }, { id: 'lastName', name: 'Last Name' }, { id: '4047', name: 'Reports To' }], employees: [
+    { id: '1', firstName: 'Majd', lastName: 'Khoury', 4047: '' }, { id: '2', firstName: 'Jane', lastName: 'Tester', 4047: 'Khoury, Majd' },
+    { id: '3', firstName: 'Lee', lastName: 'Park', 4047: 'Jane Tester' }, { id: '4', firstName: 'Sam', lastName: 'Ng', 4047: 'Nobody There' }] };
+  const o = normalizeOrg(bw); const by = Object.fromEntries(o.people.map(p => [p.name, p]));
+  ck('names-only report: everyone kept, keyed by name', o.count === 4 && by['Majd Khoury'].email === 'name:majd khoury', JSON.stringify(o.people.map(p => p.email)));
+  ck('"Reports to" by name, either order', by['Jane Tester'].supervisorEmail === 'name:majd khoury' && by['Lee Park'].supervisorEmail === 'name:jane tester');
+  ck('a manager name that matches nobody is reported, not guessed', by['Sam Ng'].supervisorEmail === '' && o.unresolvedSupervisors.join() === 'Nobody There');
+  const pref = normalizeOrg({ employees: [{ id: '1', firstName: 'Majd', preferredName: 'Jay', lastName: 'Khoury', workEmail: 'JKhoury@savills.us' }, { id: '2', firstName: 'Ann', lastName: 'Lo', supervisor: 'Majd Khoury' }] });
+  ck('preferred name shown, legal name kept, manager found by legal name', pref.people[0].name === 'Jay Khoury' && pref.people[0].legalName === 'Majd Khoury' && pref.people[1].supervisorEmail === 'jkhoury@savills.us');
+  const realFetch = globalThis.fetch; let hit = '';
+  globalThis.fetch = async (url, opts) => { hit = (opts && opts.method || 'GET') + ' ' + url; return json(bw); };
+  try { const d = await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '123' }); ck('BAMBOO_REPORT_ID reads the saved report', hit === 'GET https://api.bamboohr.com/api/gateway.php/acme/v1/reports/123?format=JSON&onlyCurrent=true' && d.count === 4 && d.report === '123', hit);
+    let bad = null; try { await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '12/../x' }); } catch (e) { bad = e; } ck('a report id that is not a number is refused', !!bad);
   } finally { globalThis.fetch = realFetch; } }
 console.log(`\n${checks - fails}/${checks} daily-pull checks passed`);
 process.exit(fails ? 1 : 0);
