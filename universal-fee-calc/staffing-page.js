@@ -2874,15 +2874,32 @@
      page sees a newer one, like the Clockify drop. */
   async function takeOrgDrop() {
     const Box = window.UFC_Box; if (!(Box && Box.enabled && Box.pullOrgDrop)) return;
-    const drop = await Box.pullOrgDrop(); if (!drop || !drop.pulledAt) return;
-    if (!(drop.pulledAt > (S.orgAt() || ''))) return;
-    const org = S.setOrg(drop);
-    toast('Org chart refreshed from BambooHR (' + new Date(org.pulledAt).toLocaleString() + '): ' + org.count + ' people.', 'ok');
-    if (state.winStart) renderAll();
+    const drop = await Box.pullOrgDrop();
+    if (drop && drop.pulledAt && drop.pulledAt > (S.orgAt() || '')) {
+      const org = S.setOrg(drop);
+      toast('Org chart refreshed from BambooHR (' + new Date(org.pulledAt).toLocaleString() + '): ' + org.count + ' people.', 'ok');
+      if (state.winStart) renderAll();
+    }
+    await refreshStaleOrg();
+  }
+  /* The scheduled org pull (api/org-daily) writes through the server-side Box
+     app, which is not set up everywhere. So the page keeps the tree fresh
+     itself: when the newest org chart it has is over a day old, it asks
+     /api/org once (at most every 6 hours per browser) and writes the drop to
+     Box with this session, exactly as the Pull button does. Quiet on failure:
+     BambooHR not configured, or a reader without Box write, changes nothing. */
+  const ORG_STALE_MS = 24 * 3600e3, ORG_TRY_KEY = 'ufc_org_autopull_v1';
+  async function refreshStaleOrg() {
+    const at = Date.parse(S.orgAt() || '') || 0; if (Date.now() - at < ORG_STALE_MS) return;
+    let last = 0; try { last = +localStorage.getItem(ORG_TRY_KEY) || 0; } catch (e) {}
+    if (Date.now() - last < 6 * 3600e3) return;
+    try { localStorage.setItem(ORG_TRY_KEY, String(Date.now())); } catch (e) {}
+    try { await pullOrgNow(null, { quiet: true }); } catch (e) { console.warn('org auto-pull', e); }
   }
   /** The on-demand pull: our proxy asks BambooHR, the browser writes the
       drop to Box with its own session, the store takes it. */
-  async function pullOrgNow(btn) {
+  async function pullOrgNow(btn, opts) {
+    const quiet = !!(opts && opts.quiet);
     const orig = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Pulling…'; }
     try {
       const r = await fetch('/api/org', { headers: await apiHeaders() });
@@ -2890,10 +2907,11 @@
       if (!r.ok) throw new Error((j.error || ('HTTP ' + r.status)) + (j.detail ? ' — ' + j.detail : ''));
       const drop = j.drop || {};
       const Box = window.UFC_Box; if (Box && Box.enabled && Box.writeOrgDrop && !(j.box && j.box.fileId)) { try { await Box.writeOrgDrop(drop); } catch (e) { console.warn('org drop write', e); } }
+      if (!(drop.people && drop.people.length)) throw new Error('BambooHR returned nobody');
       const org = S.setOrg(drop);
-      toast('Org chart pulled: ' + org.count + ' people, ' + (drop.withSupervisor || 0) + ' with a manager.', 'ok');
+      toast('Org chart ' + (quiet ? 'refreshed from BambooHR' : 'pulled') + ': ' + org.count + ' people, ' + (drop.withSupervisor || 0) + ' with a manager.', 'ok');
       renderAll();
-    } catch (e) { toast('Org pull failed — ' + (e.message || e)); }
+    } catch (e) { if (quiet) console.warn('org auto-pull', e); else toast('Org pull failed — ' + (e.message || e)); }
     finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
   }
 
@@ -3258,7 +3276,7 @@
   function renderAll() {
     buildIdentityBar();
     if (viewMode === 'leader') { renderLeader(); return; }
-    renderCounts(); renderFreshness(); renderShiftBanner(); renderActive();
+    renderCounts(); renderFreshness(); renderShiftBanner(); renderOffRosterNote(); renderActive();
     // the step tiles above the tabs (staffing-shell.js) count rows too — keep them in step with an edit
     try { document.dispatchEvent(new CustomEvent('ufc:staff-rendered')); } catch (e) {}
   }
@@ -3267,6 +3285,23 @@
      Reconciliation moved a project's schedule (and its contract staffing);
      the named-people allocations here did not move with it. One click
      applies the same shift to every allocation row on that project. */
+  /* ---- My team: people who report to the leader in BambooHR but are not on
+     the staffing roster. They have no allocations to show, so without this
+     they would be missing from the team view with no sign of it. ---- */
+  function renderOffRosterNote() {
+    let bar = $('#offroster-bar');
+    const sc = viewMode === 'team' ? teamFor() : null;
+    const off = (sc && sc.team && sc.team.offRoster) || [];
+    if (!off.length) { if (bar) bar.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div'); bar.id = 'offroster-bar';
+      bar.style.cssText = 'background:#fff8e6;border:1px solid #e0b84a;border-left:5px solid #e0b84a;padding:10px 16px;margin-bottom:14px;font-family:var(--font-body);font-size:12.5px;color:var(--sav-navy)';
+      const anchor = $('#fresh-strip');
+      if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(bar, anchor); else document.querySelector('.controls')?.after(bar);
+    }
+    const names = off.map(p => esc(p.name || p.email) + (p.title ? ' <span class="vmini">(' + esc(p.title) + ')</span>' : ''));
+    bar.innerHTML = `<b>${off.length} ${off.length === 1 ? 'person reports' : 'people report'} to you in BambooHR but ${off.length === 1 ? 'is' : 'are'} not on the staffing roster</b>, so there is no staffing to show for them yet: ${names.slice(0, 15).join(', ')}${names.length > 15 ? ' and ' + (names.length - 15) + ' more' : ''}. Ask a staffing admin to add them to the roster.`;
+  }
   function renderShiftBanner() {
     let bar = $('#shift-pending-bar');
     const pend = (S.pendingContractShifts ? S.pendingContractShifts() : [])

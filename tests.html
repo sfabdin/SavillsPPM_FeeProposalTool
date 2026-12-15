@@ -1770,6 +1770,29 @@
              sq(loop.length, 1, 'a reporting loop is cut') && sq(logged, 1, 'the pull is on the trail') &&
              sq(scope.people.join(), 'stp_jane,stp_omar,stp_lee', 'the team view\'s people are the org team') && sq(scope.projects.length, 0, 'and no fee projects until one is led or allocated');
     });
+    test('Staffing · org chart · who the leader is', 'a leader whose sign-in is not their BambooHR address still gets their team, by roster record then by a unique name, and reports missing from the roster are listed, not dropped', () => {
+      freshTrail(); const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
+      ST.savePerson({ id: 'stp_em', name: 'Emily Sobel', capacityPct: 100, active: true, email: 'em.sobel@alias.com' });
+      ST.savePerson({ id: 'stp_jane', name: 'Jane Tester', capacityPct: 100, active: true });
+      ST.setOrg({ pulledAt: '2026-12-15T10:20:00Z', source: 'bamboohr', people: [
+        { id: '1', name: 'Emily Sobel', email: 'esobel@savills.us', supervisorEmail: '' },
+        { id: '2', name: 'Jane Tester', email: 'jtester@savills.us', supervisorEmail: 'esobel@savills.us' },
+        { id: '3', name: 'New Hire', email: 'nhire@savills.us', title: 'Analyst', supervisorEmail: 'jtester@savills.us' },
+        { id: '4', name: 'Pat Twin', email: 'ptwin1@savills.us', supervisorEmail: '' }, { id: '5', name: 'Pat Twin', email: 'ptwin2@savills.us', supervisorEmail: '' },
+        { id: '6', name: 'Kim Report', email: 'kreport@savills.us', supervisorEmail: 'ptwin1@savills.us' },
+      ] });
+      const direct = ST.teamPeople('esobel@savills.us');
+      const byRoster = ST.teamScope('em.sobel@alias.com', { username: 'em.sobel@alias.com', name: 'Someone Else', role: 'member' });
+      const byName = ST.teamScope('emily@personal.com', { username: 'emily@personal.com', name: 'Emily Sobel', role: 'member' });
+      const ambiguous = ST.orgSelf('pat@personal.com', 'Pat Twin');
+      const stranger = ST.teamScope('nobody@x.com', { username: 'nobody@x.com', name: 'Nobody Here', role: 'member' });
+      return sq(direct.ids.join(), 'stp_em,stp_jane', 'the sign-in address is the BambooHR address') &&
+             sq(byRoster.people.join(), 'stp_em,stp_jane', 'an alias sign-in reaches the roster record, and through it the org record') &&
+             sq(byName.people.join(), 'stp_em,stp_jane', 'an unknown address falls back to a unique name') &&
+             sq(ambiguous, null, 'two org records with the name: no guess') &&
+             sq(stranger.people.length + stranger.projects.length, 0, 'nobody matched, no team') &&
+             sq(byName.team.offRoster.map(p => p.name).join(), 'New Hire', 'a report two levels down who is not on the roster is listed');
+    });
     test('Maintenance mode', 'every writer a person can trigger is refused, a superuser is not, and nothing is written', () => {
       const prevId = S.getRealIdentity && S.getRealIdentity();
       const prevFee = localStorage.getItem('savills-ppm-fee-db:v1'), prevRev = localStorage.getItem('savills-ppm-revenue-db:v1');

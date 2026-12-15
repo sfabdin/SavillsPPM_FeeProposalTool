@@ -679,9 +679,24 @@
   }
   /** A leader's team as roster people: the leader, then everyone under them
       in the org chart who is on the roster. */
-  function teamPeople(email) {
+  /** A signed-in person → their BambooHR record. By the sign-in address first;
+      when the Box login is not their work email (an alias, a personal
+      address), by the roster record that address reaches and that record's
+      org match; last, by name when exactly one org record carries it. */
+  function orgSelf(email, name) {
+    const e = String(email || '').trim().toLowerCase();
+    const direct = orgPerson(e); if (direct) return direct;
+    if (!Object.keys(orgDb().people).length) return null;
+    const m = orgMatch();
+    const self = e && listPeople().find(p => !p.isPool && personEmail(p).email === e);
+    if (self && m.byPerson[self.id]) return orgPerson(m.byPerson[self.id]);
+    const nm = String(name || '').trim(); if (!nm) return null;
+    const hits = Object.values(orgDb().people).filter(op => namesMatch(op.name, nm));
+    return hits.length === 1 ? hits[0] : null;
+  }
+  function teamPeople(email, name) {
     const m = orgMatch(); const e = String(email || '').trim().toLowerCase();
-    const lead = orgPerson(e); const members = orgTeam(e);
+    const lead = orgSelf(e, name); const members = orgTeam(lead ? lead.email : e);
     const ids = []; const seen = new Set();
     const add = (op) => { const pid = m.byOrgEmail[op.email]; if (pid && !seen.has(pid)) { seen.add(pid); ids.push(pid); } };
     if (lead) add(lead); else { const self = listPeople().find(p => personEmail(p).email === e); if (self) { seen.add(self.id); ids.push(self.id); } }
@@ -694,8 +709,9 @@
       people is allocated to. Either side can be empty; both empty means
       there is no team view for this person. */
   function teamScope(email, user) {
-    const t = teamPeople(email); const ids = new Set(t.ids); const feeIds = new Set();
-    try { const S2 = window.UFC_Store; const u = user || (S2 && S2.getCurrentUser && S2.getCurrentUser()); (S2.listProjects() || []).forEach(p => { if (!(S2.isChangeOrder && S2.isChangeOrder(p)) && S2.userOwnsProject(p, u)) feeIds.add(String(p.id)); }); } catch (e) {}
+    const feeIds = new Set(); const S2 = window.UFC_Store; let u = user; try { u = u || (S2 && S2.getCurrentUser && S2.getCurrentUser()); } catch (e) {}
+    const t = teamPeople(email, u && u.name); const ids = new Set(t.ids);
+    try { (S2.listProjects() || []).forEach(p => { if (!(S2.isChangeOrder && S2.isChangeOrder(p)) && S2.userOwnsProject(p, u)) feeIds.add(String(p.id)); }); } catch (e) {}
     const al = readDb().allocations;
     al.forEach(a => { if (a.feeId && feeIds.has(String(a.feeId)) && a.personId) ids.add(a.personId); });
     al.forEach(a => { if (a.feeId && ids.has(a.personId)) feeIds.add(String(a.feeId)); });
@@ -3730,7 +3746,7 @@
     listPeople, getPerson, savePerson, monthHours, setMonthHours, capacityHours,
     // practice group
     DEFAULT_GROUP, groupList, personGroup, setPersonGroup, setViewGroup, viewGroup, inView,
-    setWriteGuard, setViewTeam, viewTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
+    setWriteGuard, setViewTeam, viewTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
     // allocations
     listAllocations, saveAllocation, deleteAllocation, personIdForName,
     distinctProjects, distinctClients, allocationWindow,
