@@ -2692,6 +2692,10 @@
         const mine = S.saveProject(base({ id: 'lv_mine', project: { name: 'Tower Alpha', client: 'Acme', status: 'active', rating: 1, leadId: 'esobel' },
           timeline: { startMonth: 1, startYear: 2026, endMonth: 12, endYear: 2026 }, phases: [{ id: 'p1', name: 'Delivery', length: 12 }], groups: [{ id: 'g1', name: 'Core' }],
           roles: [{ id: 'r1', titleId: 'pm', tierId: 'mid', rateSource: 'grid', groupId: 'g1', fte: { p1: 50 }, fteMonthly: {}, resource: 'Jane Tester', projectRole: 'Project Manager' }] }), { force: true });
+        // a change order by name only — no changeOrder.parentId — priced at 25%: it rolls into Tower Alpha
+        S.saveProject(base({ id: 'lv_co', project: { name: 'Tower Alpha CO 02 - Extension', client: 'Acme', status: 'closed', rating: 1, leadId: 'esobel' },
+          timeline: { startMonth: 1, startYear: 2026, endMonth: 12, endYear: 2026 }, phases: [{ id: 'p1', name: 'Delivery', length: 12 }], groups: [{ id: 'g1', name: 'Core' }],
+          roles: [{ id: 'r1', titleId: 'pm', tierId: 'mid', rateSource: 'grid', groupId: 'g1', fte: { p1: 25 }, fteMonthly: {}, projectRole: 'Project Manager' }] }), { force: true });
         S.saveProject(base({ id: 'lv_theirs', project: { name: 'Tower Beta', client: 'Acme', status: 'active', rating: 1, leadId: 'jsantoro' },
           timeline: { startMonth: 1, startYear: 2026, endMonth: 12, endYear: 2026 }, phases: [{ id: 'p1', name: 'Delivery', length: 12 }], groups: [{ id: 'g1', name: 'Core' }],
           roles: [{ id: 'r1', titleId: 'pm', tierId: 'mid', rateSource: 'grid', groupId: 'g1', fte: { p1: 100 }, fteMonthly: {} }] }), { force: true });
@@ -2702,7 +2706,8 @@
         S.setRealIdentity({ username: 'esobel@savills.us', name: 'Emily Sobel' });
         const sc = LV.scope();
         if (sc.fee.map(p => p.id).join() !== 'lv_mine') return 'scope: ' + sc.fee.map(p => p.id).join();
-        if (!sc.feeIds.has('lv_mine') || sc.feeIds.has('lv_theirs')) return 'fee ids: ' + [...sc.feeIds].join();
+        if (!sc.feeIds.has('lv_mine') || !sc.feeIds.has('lv_co') || sc.feeIds.has('lv_theirs')) return 'fee ids: ' + [...sc.feeIds].join();
+        if ((sc.cos.lv_mine || []).map(p => p.id).join() !== 'lv_co') return 'the change order should roll under Tower Alpha: ' + JSON.stringify(sc.cos);
         const a1 = ST.listAllocations().find(a => a.id === 'lv_a1');
         if (a1.feeId !== 'lv_mine' || a1.project !== 'Acme — Tower Alpha') return 'the allocation should be keyed on the fee record: ' + JSON.stringify(a1);
         const months = ['2026-01', '2026-02', '2026-03'];
@@ -2713,6 +2718,8 @@
         if (act.rows.length !== 1 || act.rows[0].actual !== 130 || Math.abs(act.rows[0].byMonth['2026-01'].e - 172 * 0.4) > 0.1) return 'actuals: ' + JSON.stringify(act.rows.map(r => [r.person.name, r.actual, r.byMonth['2026-01']]));
         const rows = LV.timeRows(sc, months);
         if (rows.length !== 1 || rows[0].logged !== 130) return 'time rows: ' + JSON.stringify(rows.map(r => [r.p.id, r.logged, r.text]));
+        // one row for the job: the change order's planned hours add to the project's, compared once against the hours
+        if (Math.abs(rows[0].planBy['2026-01'] - hrs * 1.5) > 0.1 || rows[0].plan.roles.length !== 1) return 'the change order plan should sum in: ' + JSON.stringify(rows[0].planBy) + ' vs ' + hrs * 1.5;
         // the allocation on Tower Beta is not theirs to touch
         if (LV.allowedProject(sc, 'Tower Beta') || LV.allowedProject(sc, 'Acme — Tower Beta') || !LV.allowedProject(sc, 'Tower Alpha') || !LV.allowedProject(sc, 'Acme — Tower Alpha') || !LV.allowedProject(sc, 'lv_mine')) return 'allowedProject wrong';
         // confirm pins the Clockify project; claim takes an unclaimed one; flag records who and why
