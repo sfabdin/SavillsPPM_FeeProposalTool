@@ -643,7 +643,61 @@
      org-latest.json (api/org-daily, or the Pull button on Data Sources);
      lives in staff.json with everything else so every admin and leader sees
      the same tree. */
-  function orgDb() { const o = readDb().org; return (o && o.people) ? o : { pulledAt: '', source: '', takenAt: '', count: 0, people: {} }; }
+  function orgRaw() { const o = readDb().org; return (o && o.people) ? o : { pulledAt: '', source: '', takenAt: '', count: 0, people: {} }; }
+  /* HAND EDITS to the org chart — db.orgEdits = { key: { manager?, rosterId?,
+     hidden?, added?: { name, title }, cleared?, at, by } }, keyed like the
+     org (work email, "name:first last", or "man:first last" for someone
+     added here). They sit ON TOP of the BambooHR pull: a new pull replaces
+     db.org, the edits stay and are applied again. A reset is a cleared:true
+     entry, not a delete, so a reset on one browser is not undone by another
+     browser's older copy at the next sync (mergeStaffDb: newest "at" wins).
+       manager   the key of who they report to ('' = nobody)
+       rosterId  the roster person this org record is ('' = not on the roster)
+       hidden    left out of the chart (their reports move up to no one) */
+  let _orgEff = null;
+  function liveOrgEdits(db) { const ed = (db || readDb()).orgEdits || {}; const out = {}; Object.keys(ed).forEach(k => { if (ed[k] && !ed[k].cleared) out[k] = ed[k]; }); return out; }
+  function orgDb() {
+    const db = readDb(); const o = orgRaw(); const ed = liveOrgEdits(db); const keys = Object.keys(ed);
+    if (!keys.length) return o;
+    const stamp = o.pulledAt + '|' + o.takenAt + '|' + JSON.stringify(ed);
+    if (_orgEff && _orgEff.stamp === stamp) return _orgEff.v;
+    const people = {}; Object.keys(o.people).forEach(k => { people[k] = Object.assign({}, o.people[k]); });
+    keys.forEach(k => { const a = ed[k].added; if (a && !people[k]) people[k] = { id: '', name: cleanName(a.name), legalName: '', email: k, title: String(a.title || '').trim(), department: '', division: '', location: '', supervisorEmail: '', supervisor: '', status: '', hireDate: '', added: true }; });
+    keys.forEach(k => { const e = ed[k], p = people[k]; if (!p) return;
+      if ('manager' in e) { p.bambooManager = p.supervisorEmail || ''; p.supervisorEmail = String(e.manager || ''); p.supervisor = (people[p.supervisorEmail] || {}).name || ''; p.edited = true; }
+      if ('rosterId' in e) { p.rosterId = String(e.rosterId || ''); p.edited = true; } });
+    keys.forEach(k => { if (ed[k].hidden) delete people[k]; });
+    const v = Object.assign({}, o, { people, count: Object.keys(people).length, edits: keys.length });
+    _orgEff = { stamp, v }; return v;
+  }
+  /** Every live edit, with the BambooHR record it changes (null for someone added here). */
+  function orgEdits() { const ed = liveOrgEdits(); const raw = orgRaw().people; return Object.keys(ed).map(k => Object.assign({ key: k, bamboo: raw[k] || null }, ed[k])); }
+  /** Change one person's org record. patch: { manager } | { rosterId } | { hidden } | { added }; null resets every edit on them. */
+  function setOrgEdit(key, patch) {
+    const k = String(key || '').trim().toLowerCase(); if (!k) throw new Error('No person given.');
+    const db = readDb(); db.orgEdits = db.orgEdits || {};
+    let by = ''; try { const u = window.UFC_Store && window.UFC_Store.getCurrentUser && window.UFC_Store.getCurrentUser(); by = (u && u.username) || ''; } catch (e) {}
+    const at = new Date().toISOString();
+    if (patch === null) db.orgEdits[k] = { cleared: true, at, by };
+    else {
+      if (patch.manager !== undefined && String(patch.manager || '').toLowerCase() === k) throw new Error('Someone cannot report to themselves.');
+      const cur = Object.assign({}, (db.orgEdits[k] && !db.orgEdits[k].cleared) ? db.orgEdits[k] : {});
+      ['manager', 'rosterId', 'hidden', 'added'].forEach(f => { if (patch[f] === undefined) return; if (patch[f] === null) delete cur[f]; else cur[f] = f === 'manager' ? String(patch[f] || '').toLowerCase() : patch[f]; });
+      delete cur.cleared; cur.at = at; cur.by = by;
+      db.orgEdits[k] = (Object.keys(cur).filter(f => !['at', 'by'].includes(f)).length) ? cur : { cleared: true, at, by };
+    }
+    writeDb(db); _orgMatch = null; _orgEff = null;
+    try { const S2 = window.UFC_Store; if (S2 && S2.logSystem) S2.logSystem('staff-org-edit', { key: k, patch: patch === null ? 'reset' : patch }); } catch (e) {}
+    return orgDb().people[k] || null;
+  }
+  /** Someone BambooHR does not have (yet): kept as a hand-added org record. */
+  function addOrgPerson(name, title, manager) {
+    const n = cleanName(name); if (!n) throw new Error('Give the person a name.');
+    const k = 'man:' + nkey(flipComma(n));
+    if (orgDb().people[k]) throw new Error(n + ' is already on the org chart.');
+    setOrgEdit(k, { added: { name: n, title: String(title || '').trim() }, manager: manager || '' });
+    return k;
+  }
   function orgAt() { return orgDb().pulledAt || ''; }
   function setOrg(drop) {
     const d = drop || {}; const people = {}; const low = (v) => String(v || '').trim().toLowerCase();
@@ -678,6 +732,7 @@
     const roster = listPeople(); const byEmail = {}; roster.forEach(p => { const e = personEmail(p).email; if (e && !byEmail[e]) byEmail[e] = p.id; });
     const byOrgEmail = {}, byPerson = {}, unmatched = [];
     Object.values(orgDb().people).forEach(op => {
+      if ('rosterId' in op) { if (op.rosterId && listPeople().some(p => p.id === op.rosterId)) { byOrgEmail[op.email] = op.rosterId; byPerson[op.rosterId] = op.email; } else unmatched.push(op); return; }   // set by hand on the org editor
       let pid = byEmail[op.email];
       if (!pid) { const hit = roster.find(p => !p.isPool && (namesMatch(p.name, op.name) || (op.legalName && namesMatch(p.name, op.legalName)))); if (hit) pid = hit.id; }
       if (pid) { byOrgEmail[op.email] = pid; byPerson[pid] = op.email; } else unmatched.push(op);
@@ -1001,6 +1056,9 @@
     Object.keys(Object.assign({}, other, newest)).forEach(k => {
       if (!(k in out)) out[k] = newest[k] !== undefined ? newest[k] : other[k];
     });
+    // The org chart: the newer BambooHR pull wins whole; hand edits merge per person, newest wins.
+    { const ro = remote.org, lo = local.org; const pick = (lo && lo.people && (!ro || !ro.people || (lo.pulledAt || '') >= (ro.pulledAt || ''))) ? lo : ro; if (pick && pick.people) out.org = pick; }
+    { const re = remote.orgEdits || {}, le = local.orgEdits || {}; const ed = Object.assign({}, re); Object.keys(le).forEach(k => { if (!ed[k] || (le[k].at || '') >= (ed[k].at || '')) ed[k] = le[k]; }); if (Object.keys(ed).length) out.orgEdits = ed; }
     out.schemaVersion = SCHEMA;
     return out;
   }
@@ -3755,7 +3813,7 @@
     listPeople, getPerson, savePerson, monthHours, setMonthHours, capacityHours,
     // practice group
     DEFAULT_GROUP, groupList, personGroup, setPersonGroup, setViewGroup, viewGroup, inView,
-    setWriteGuard, setViewTeam, viewTeam, setViewClockifyTeam, viewClockifyTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
+    setWriteGuard, setViewTeam, viewTeam, setViewClockifyTeam, viewClockifyTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgRaw, orgEdits, setOrgEdit, addOrgPerson, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
     // allocations
     listAllocations, saveAllocation, deleteAllocation, personIdForName,
     distinctProjects, distinctClients, allocationWindow,
