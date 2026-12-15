@@ -16,12 +16,25 @@ export class BambooError extends Error { constructor(status, detail) { super('Ba
 
 export const ORG_FIELDS = ['id', 'displayName', 'firstName', 'lastName', 'preferredName', 'workEmail', 'jobTitle', 'department', 'division', 'location', 'supervisor', 'supervisorId', 'supervisorEId', 'supervisorEmail', 'status', 'hireDate', 'employmentHistoryStatus'];
 
+/* BAMBOO_REPORT_ID (optional) — a saved company report to read instead of the
+   ad-hoc field list, e.g. the "BW" report (first name, last name, reports to).
+   GET /v1/reports/{id}?format=JSON. Its columns are keyed by field id and
+   labelled in report.fields; both are read, so a report with or without
+   emails works. Without emails the tree is built from names (normalizeOrg). */
 export function bambooConfigured() { return !!(process.env.BAMBOO_SUBDOMAIN && process.env.BAMBOO_API_KEY); }
 
 export async function fetchOrg(opts) {
   const o = opts || {}; const sub = o.subdomain || process.env.BAMBOO_SUBDOMAIN, key = o.key || process.env.BAMBOO_API_KEY;
   if (!sub || !key) throw Object.assign(new Error('BambooHR not configured — set BAMBOO_SUBDOMAIN and BAMBOO_API_KEY.'), { code: 501 });
   const t0 = Date.now();
+  const reportId = String(o.reportId || process.env.BAMBOO_REPORT_ID || '').trim();
+  if (reportId) {
+    if (!/^\d+$/.test(reportId)) throw Object.assign(new Error('BAMBOO_REPORT_ID must be the report number from its BambooHR address.'), { code: 500 });
+    const ru = 'https://api.bamboohr.com/api/gateway.php/' + encodeURIComponent(sub) + '/v1/reports/' + reportId + '?format=JSON&onlyCurrent=true';
+    const rr = await fetch(ru, { headers: { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json' } });
+    if (!rr.ok) throw new BambooError(rr.status, (await rr.text()).slice(0, 300));
+    return normalizeOrg(await rr.json(), { pulledAt: new Date().toISOString(), elapsedMs: Date.now() - t0, report: reportId });
+  }
   const url = 'https://api.bamboohr.com/api/gateway.php/' + encodeURIComponent(sub) + '/v1/reports/custom?format=JSON&onlyCurrent=true';
   const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: 'PPM org chart', fields: ORG_FIELDS }) });
@@ -30,19 +43,49 @@ export async function fetchOrg(opts) {
   return normalizeOrg(j, { pulledAt: new Date().toISOString(), elapsedMs: Date.now() - t0 });
 }
 /** The report → the drop. Exported so the shape is testable without BambooHR. */
+/* A saved report's column labels → our field names. Field ids win; labels
+   cover a report whose columns carry custom ids. */
+const LABELS = [
+  [/^first\s*name$/i, 'firstName'], [/^last\s*name$/i, 'lastName'], [/^(preferred|nick)\s*name$/i, 'preferredName'],
+  [/^(full|display|employee)\s*name$|^name$/i, 'displayName'], [/^work\s*e-?mail$/i, 'workEmail'], [/^(job\s*)?title$/i, 'jobTitle'],
+  [/^department$/i, 'department'], [/^division$/i, 'division'], [/^location$/i, 'location'],
+  [/^(reports\s*to|supervisor|manager)$/i, 'supervisor'], [/^(reports\s*to|supervisor)\s*e-?mail$/i, 'supervisorEmail'],
+];
+function relabel(report, rows) {
+  const map = {};
+  ((report && report.fields) || []).forEach(f => { const hit = LABELS.find(([re]) => re.test(String(f.name || '').trim())); if (hit && String(f.id) !== hit[1]) map[String(f.id)] = hit[1]; });
+  if (!Object.keys(map).length) return rows;
+  return rows.map(e => { const o = Object.assign({}, e); Object.keys(map).forEach(k => { if (o[map[k]] == null || o[map[k]] === '') o[map[k]] = e[k]; }); return o; });
+}
+const low = (v) => String(v || '').trim().toLowerCase();
+/** "Khoury, Majd" → "majd khoury"; spaces squeezed, lower-case. */
+export function nameKey(v) { const s = String(v || '').trim(); const m = /^([^,]+),\s*(.+)$/.exec(s); return low(m ? m[2] + ' ' + m[1] : s).replace(/\s+/g, ' '); }
+/** The report → the drop. Exported so the shape is testable without BambooHR.
+    Reporting lines come from supervisor ids or emails when the report has
+    them, else from the "Reports to" name, matched against each person's
+    legal and preferred name. A person with no work email is keyed
+    "name:first last" so the tree still holds together. */
 export function normalizeOrg(report, meta) {
-  const rows = (report && report.employees) || [];
-  const low = (v) => String(v || '').trim().toLowerCase();
-  const byId = {}; rows.forEach(e => { byId[String(e.id)] = e; });
+  const rows = relabel(report, (report && report.employees) || []);
+  const byId = {}; rows.forEach(e => { if (e.id != null) byId[String(e.id)] = e; });
+  const fullName = (e) => String(e.displayName || [e.preferredName || e.firstName, e.lastName].filter(Boolean).join(' ')).trim();
+  const keyOf = (e) => low(e.workEmail) || (fullName(e) ? 'name:' + nameKey(fullName(e)) : '');
+  const byName = {};
+  rows.forEach(e => {
+    const ns = [fullName(e), [e.firstName, e.lastName].filter(Boolean).join(' '), [e.preferredName, e.lastName].filter(Boolean).join(' ')];
+    new Set(ns.map(nameKey).filter(Boolean)).forEach(n => { (byName[n] = byName[n] || []).push(e); });
+  });
   const people = rows.map(e => {
     const supId = String(e.supervisorEId || e.supervisorId || '');
-    const sup = byId[supId];
+    let sup = byId[supId];
+    if (!sup && e.supervisor) { const hits = byName[nameKey(e.supervisor)] || []; if (hits.length === 1) sup = hits[0]; }
     return {
-      id: String(e.id || ''), name: String(e.displayName || [e.preferredName || e.firstName, e.lastName].filter(Boolean).join(' ')).trim(),
-      email: low(e.workEmail), title: String(e.jobTitle || '').trim(), department: String(e.department || '').trim(), division: String(e.division || '').trim(), location: String(e.location || '').trim(),
-      supervisorId: supId, supervisor: String(e.supervisor || (sup && sup.displayName) || '').trim(), supervisorEmail: low(e.supervisorEmail || (sup && sup.workEmail)),
+      id: String(e.id || ''), name: fullName(e), legalName: [e.firstName, e.lastName].filter(Boolean).join(' ').trim(),
+      email: keyOf(e), title: String(e.jobTitle || '').trim(), department: String(e.department || '').trim(), division: String(e.division || '').trim(), location: String(e.location || '').trim(),
+      supervisorId: supId, supervisor: String(e.supervisor || (sup && fullName(sup)) || '').trim(), supervisorEmail: low(e.supervisorEmail) || (sup ? keyOf(sup) : ''),
       status: String(e.status || e.employmentHistoryStatus || '').trim(), hireDate: String(e.hireDate || '').slice(0, 10),
     };
-  }).filter(p => p.email || p.name);
-  return Object.assign({ source: 'bamboohr', count: people.length, withEmail: people.filter(p => p.email).length, withSupervisor: people.filter(p => p.supervisorEmail).length, people }, meta || {});
+  }).filter(p => p.email);
+  return Object.assign({ source: 'bamboohr', count: people.length, withEmail: people.filter(p => !p.email.startsWith('name:')).length, withSupervisor: people.filter(p => p.supervisorEmail).length,
+    unresolvedSupervisors: people.filter(p => p.supervisor && !p.supervisorEmail).map(p => p.supervisor).filter((v, i, a) => a.indexOf(v) === i).slice(0, 50), people }, meta || {});
 }

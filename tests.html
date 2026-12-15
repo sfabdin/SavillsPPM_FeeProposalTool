@@ -1793,6 +1793,21 @@
              sq(stranger.people.length + stranger.projects.length, 0, 'nobody matched, no team') &&
              sq(byName.team.offRoster.map(p => p.name).join(), 'New Hire', 'a report two levels down who is not on the roster is listed');
     });
+    test('Staffing · org chart · names only', 'a BambooHR report with names and "Reports to" but no emails still gives a leader their team, and Majd Khoury in BambooHR is Jay Khoury on the roster', () => {
+      freshTrail(); const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
+      ST.savePerson({ id: 'stp_jay', name: 'Jay Khoury', capacityPct: 100, active: true, email: 'jkhoury@savills.us' });
+      ST.savePerson({ id: 'stp_jane', name: 'Jane Tester', capacityPct: 100, active: true });
+      ST.savePerson({ id: 'stp_lee', name: 'Lee Park', capacityPct: 100, active: true });
+      ST.setOrg({ pulledAt: '2026-12-15T21:00:00Z', source: 'bamboohr', unresolvedSupervisors: ['Nobody There'], people: [
+        { id: '1', name: 'Majd Khoury', legalName: 'Majd Khoury', email: 'name:majd khoury', supervisorEmail: '' },
+        { id: '2', name: 'Jane Tester', legalName: 'Jane Tester', email: 'name:jane tester', supervisorEmail: 'name:majd khoury' },
+        { id: '3', name: 'Lee Park', legalName: 'Lee Park', email: 'name:lee park', supervisorEmail: 'name:jane tester' },
+      ] });
+      const sc = ST.teamScope('jkhoury@savills.us', { username: 'jkhoury@savills.us', name: 'Jay Khoury', role: 'member' });
+      return sq(ST.orgMatch().byOrgEmail['name:majd khoury'], 'stp_jay', 'Majd in BambooHR is Jay on the roster') &&
+             sq(sc.people.join(), 'stp_jay,stp_jane,stp_lee', 'Jay signs in and sees everyone under him, two levels down') &&
+             sq(ST.orgDb().unresolved.join(), 'Nobody There', 'unmatched "Reports to" names are kept for the Data Sources card');
+    });
     test('Maintenance mode', 'every writer a person can trigger is refused, a superuser is not, and nothing is written', () => {
       const prevId = S.getRealIdentity && S.getRealIdentity();
       const prevFee = localStorage.getItem('savills-ppm-fee-db:v1'), prevRev = localStorage.getItem('savills-ppm-revenue-db:v1');
