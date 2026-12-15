@@ -35,10 +35,37 @@
   /* ---------- scope: the leader's fee projects ---------- */
   function scope(user) {
     const st = STORE(); const u = user || st.getCurrentUser();
-    const parents = st.listProjects().filter(p => !(st.isChangeOrder && st.isChangeOrder(p)));
-    const fee = parents.filter(p => st.userOwnsProject(p, u))
+    // A change order is not a project of its own: its plan and its hours
+    // roll into the job it changes, under that job's Clockify project. That
+    // covers the calculator's own change orders (changeOrder.parentId) and
+    // the many records that are change orders by name only ("FBG NYC Office
+    // CO 02 - PPM Extension") — staff.feeParentId knows both. Owning only a
+    // change order still shows the leader the whole job.
+    const all = st.listProjects();
+    const byId = {}; all.forEach(p => { byId[p.id] = p; });
+    const parentOf = (p) => { const par = (S() && S().feeParentId) ? S().feeParentId(p.id) : (st.isChangeOrder && st.isChangeOrder(p) ? p.changeOrder.parentId : null); return par && byId[par] ? byId[par] : null; };
+    const roots = {};
+    all.filter(p => st.userOwnsProject(p, u)).forEach(p => { const r = parentOf(p) || p; roots[r.id] = r; });
+    const fee = Object.values(roots).filter(p => !parentOf(p))
       .sort((a, b) => (rank(a) - rank(b)) || ((a.project || {}).client || '').localeCompare((b.project || {}).client || '') || ((a.project || {}).name || '').localeCompare((b.project || {}).name || ''));
-    return { user: u, fee, feeIds: new Set(fee.map(p => p.id)) };
+    const cos = {};
+    all.forEach(p => { const r = parentOf(p); if (r && roots[r.id]) (cos[r.id] = cos[r.id] || []).push(p); });
+    Object.values(cos).forEach(list => list.sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true })));
+    const feeIds = new Set(fee.map(p => p.id)); Object.values(cos).forEach(list => list.forEach(c => feeIds.add(c.id)));
+    return { user: u, fee, feeIds, cos };
+  }
+  const cosOf = (sc, p) => (sc.cos && sc.cos[p.id]) || [];
+  /** One job's plan: the project's own priced roster plus every change order's, summed by month and by title. */
+  function jobPlan(sc, p, months) {
+    const parts = [p].concat(cosOf(sc, p)).map(x => S().feeProjectPlan(x.id, months)).filter(Boolean);
+    if (!parts.length) return null;
+    const byMonth = {}, roles = {}; let total = 0;
+    parts.forEach(pl => {
+      Object.entries(pl.byMonth || {}).forEach(([m, h]) => { byMonth[m] = (byMonth[m] || 0) + h; });
+      (pl.roles || []).forEach(r => { const a = roles[r.title] || (roles[r.title] = { title: r.title, fteMonths: 0, hours: 0 }); a.fteMonths += r.fteMonths; a.hours += r.hours; });
+      total += pl.total || 0;
+    });
+    return { byMonth, total: Math.round(total * 10) / 10, roles: Object.values(roles).sort((a, b) => b.hours - a.hours), parts: parts.length };
   }
   const rank = (p) => { const st = (p.project || {}).status || ''; return st === 'active' ? 0 : st === 'won' ? 1 : /^(negotiation|submitted|draft|hold)$/.test(st) ? 2 : 3; };
   const nameOf = (p) => (p.project || {}).name || 'Untitled';
@@ -54,7 +81,7 @@
     const st = S(); const now = st.currentYM();
     const toDate = months.filter(m => m <= now);
     return sc.fee.map(p => {
-      const plan = st.feeProjectPlan(p.id, months);
+      const plan = jobPlan(sc, p, months);
       const act = st.feeProjectActuals(p.id, months);
       const sum = (obj, ms) => ms.reduce((t, m) => t + ((obj || {})[m] || 0), 0);
       const allocBy = {}, actBy = {};
@@ -77,6 +104,12 @@
       return { p, plan, act, planBy: plan ? plan.byMonth : {}, allocBy, actBy, plannedToDate, allocToDate, logged, planTotal, remaining, pace, tone, text, toDate };
     });
   }
+  function coLine(sc, p) {
+    const list = cosOf(sc, p); if (!list.length) return '';
+    return `<div class="vmini" title="${esc(list.map(nameOf).join('\n'))}">+ ${list.length} change order${list.length === 1 ? '' : 's'} rolled in: ${esc(list.map(c => coShort(c, p)).join(', '))}</div>`;
+  }
+  /** "FBG NYC Office CO 02 - PPM Extension" under "FBG NYC Office" → "CO 02 - PPM Extension". */
+  function coShort(c, p) { const n = nameOf(c), base = nameOf(p); return n.toLowerCase().startsWith(base.toLowerCase()) ? n.slice(base.length).replace(/^[\s\-–—:(]+/, '') || n : n; }
   function paceChip(r) {
     const cls = { g: 'lv-g', a: 'lv-a', r: 'lv-r', w: 'lv-w', n: 'lv-n' }[r.tone];
     return `<span class="lv-chip ${cls}">${esc(r.text)}</span>`;
@@ -108,7 +141,7 @@
       shown.forEach(r => {
         const open = L.open.has(r.p.id);
         const v = r.logged - r.plannedToDate;
-        html += `<tr class="lv-row" data-open="${esc(r.p.id)}"><td>${esc(clientOf(r.p))}</td><td class="pname">${esc(nameOf(r.p))}<div class="vmini">${r.act.clockifyNames.length ? 'Clockify: ' + esc(r.act.clockifyNames.join(', ')) : '<span style="color:#8a6d00">no Clockify project mapped</span>'}</div></td>
+        html += `<tr class="lv-row" data-open="${esc(r.p.id)}"><td>${esc(clientOf(r.p))}</td><td class="pname">${esc(nameOf(r.p))}${coLine(sc, r.p)}<div class="vmini">${r.act.clockifyNames.length ? 'Clockify: ' + esc(r.act.clockifyNames.join(', ')) : '<span style="color:#8a6d00">no Clockify project mapped</span>'}</div></td>
           <td><span class="badge ${/active|won/.test((r.p.project || {}).status) ? 'active' : 'pursuit'}">${esc(statusLabel(r.p))}</span></td>
           <td class="num">${fmtH(r.plannedToDate)}</td><td class="num">${fmtH(r.allocToDate)}</td><td class="num">${fmtH(r.logged)}</td>
           <td class="num" style="color:${v > 0 ? 'var(--sav-red)' : 'var(--sav-navy)'}">${r.plan ? (v > 0 ? '+' : '') + fmtH(v) : '—'}</td>
@@ -252,7 +285,7 @@
     html += `<table class="dt lv-map"><thead><tr><th style="width:30%">Your project</th><th>Clockify project(s) landing there</th><th style="width:26%">Claim · flag</th></tr></thead><tbody>`;
     sc.fee.forEach(p => {
       const client = clientOf(p);
-      const cks = landing[p.id] || [];
+      const cks = [p].concat(cosOf(sc, p)).reduce((out, x) => out.concat((landing[x.id] || []).filter(c => !out.includes(c))), []);
       const ckCell = cks.length ? cks.map(c => `<div class="lv-link"><span class="badge ${c.via === 'auto' ? 'pursuit' : 'active'}" title="${c.via === 'mapped' ? 'pinned' : c.via === 'auto' ? 'guessed from the name — not confirmed' : 'matched by ' + esc(c.via)}">${esc(c.name)}</span> <span class="vmini">${c.hours ? fmtH(c.hours) + ' h' : ''}</span> ${c.via === 'auto' ? `<button class="btn sm" data-confirm="${esc(c.name)}" data-fee="${esc(p.id)}">Confirm</button>` : c.via === 'mapped' ? '<span class="vmini">✓ pinned</span>' : ''}</div>`).join('')
         : '<span class="no-link" style="margin:0">nothing lands here — claim the Clockify project →</span>';
       const sugg = unclaimed.filter(n => STORE().tokenScore(n, nameOf(p)) >= 0.5).slice(0, 3);
@@ -260,7 +293,7 @@
       const actCell = `<input list="lv-unclaimed" data-claim="${esc(p.id)}" placeholder="Claim an unclaimed Clockify project…" title="Only Clockify projects no fee project has claimed appear here">
         ${sugg.length ? `<div class="vmini" style="margin-top:4px">Looks like yours: ${sugg.map(n => `<a href="#" data-claimname="${esc(n)}" data-claim-fee="${esc(p.id)}">${esc(n)}</a>`).join(' · ')}</div>` : ''}
         ${flag ? `<div class="lv-flag">⚑ flagged ${esc(new Date(flag.at).toLocaleDateString())}${flag.note ? ' — “' + esc(flag.note) + '”' : ''} · waiting on admin</div>` : `<div style="margin-top:6px;display:flex;gap:4px"><input data-flagnote="${esc(p.id)}" placeholder="What is wrong?"><button class="btn sm ghost" data-flag="${esc(p.id)}">⚑ Flag</button></div>`}`;
-      html += `<tr><td class="pname">${esc(nameOf(p))}<div class="vmini">${esc(client)} · ${esc(statusLabel(p))}</div></td><td>${ckCell}</td><td>${actCell}</td></tr>`;
+      html += `<tr><td class="pname">${esc(nameOf(p))}${coLine(sc, p)}<div class="vmini">${esc(client)} · ${esc(statusLabel(p))}</div></td><td>${ckCell}</td><td>${actCell}</td></tr>`;
     });
     html += `</tbody></table>`;
     host.innerHTML = html;
