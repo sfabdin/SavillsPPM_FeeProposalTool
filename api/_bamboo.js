@@ -32,16 +32,40 @@ async function whyFailed(r, what) {
 export function bambooConfigured() { return !!(process.env.BAMBOO_SUBDOMAIN && process.env.BAMBOO_API_KEY); }
 
 export async function fetchOrg(opts) {
-  const o = opts || {}; const sub = o.subdomain || process.env.BAMBOO_SUBDOMAIN, key = o.key || process.env.BAMBOO_API_KEY;
+  const o = opts || {}; const key = o.key || process.env.BAMBOO_API_KEY;
+  // "acme", "acme.bamboohr.com" or a pasted https://acme.bamboohr.com/… all mean acme
+  const sub = String(o.subdomain || process.env.BAMBOO_SUBDOMAIN || '').trim().replace(/^https?:\/\//i, '').replace(/\.bamboohr\.com.*$/i, '').replace(/\/.*$/, '');
   if (!sub || !key) throw Object.assign(new Error('BambooHR not configured — set BAMBOO_SUBDOMAIN and BAMBOO_API_KEY.'), { code: 501 });
   const t0 = Date.now();
   const reportId = String(o.reportId || process.env.BAMBOO_REPORT_ID || '').trim();
   if (reportId) {
     if (!/^\d+$/.test(reportId)) throw Object.assign(new Error('BAMBOO_REPORT_ID must be the report number from its BambooHR address.'), { code: 500 });
+    const auth = { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json' };
+    const meta = () => ({ pulledAt: new Date().toISOString(), elapsedMs: Date.now() - t0, report: reportId });
+    /* Custom Reports API first (GET {sub}.bamboohr.com/api/v1/custom-reports/{id},
+       paged, rows under data[], columns as fields[{ name, label }]). The old
+       company-report call (gateway.php …/v1/reports/{id}) is deprecated and
+       refuses some saved reports with 403 that the same user can open, so it
+       is only the fallback. Both failures are reported if both fail. */
+    const base = 'https://' + encodeURIComponent(sub) + '.bamboohr.com/api/v1/custom-reports/' + reportId;
+    let first = null;
+    try {
+      const rows = []; let fields = null;
+      for (let page = 1; page <= 50; page++) {
+        const rr = await fetch(base + '?page=' + page + '&page_size=1000', { headers: auth });
+        if (!rr.ok) throw new BambooError(rr.status, await whyFailed(rr, 'custom report ' + reportId));
+        const j = await rr.json();
+        if (!fields) fields = (j.fields || []).map(f => ({ id: String(f.name), name: String(f.label || f.name) }));
+        (j.data || []).forEach(r => rows.push(r));
+        const pg = j.pagination || {};
+        if (!pg.next_page || (pg.total_pages && page >= pg.total_pages) || !(j.data || []).length) break;
+      }
+      return normalizeOrg({ fields: fields || [], employees: rows }, Object.assign(meta(), { api: 'custom-reports' }));
+    } catch (e) { if (!(e instanceof BambooError)) throw e; first = e; }
     const ru = 'https://api.bamboohr.com/api/gateway.php/' + encodeURIComponent(sub) + '/v1/reports/' + reportId + '?format=JSON&onlyCurrent=true';
-    const rr = await fetch(ru, { headers: { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json' } });
-    if (!rr.ok) throw new BambooError(rr.status, await whyFailed(rr, 'report ' + reportId));
-    return normalizeOrg(await rr.json(), { pulledAt: new Date().toISOString(), elapsedMs: Date.now() - t0, report: reportId });
+    const rr = await fetch(ru, { headers: auth });
+    if (!rr.ok) { const old = await whyFailed(rr, 'company report ' + reportId); throw new BambooError(first.status === 403 || rr.status === 403 ? 403 : rr.status, first.detail + ' | then ' + old); }
+    return normalizeOrg(await rr.json(), Object.assign(meta(), { api: 'reports' }));
   }
   const url = 'https://api.bamboohr.com/api/gateway.php/' + encodeURIComponent(sub) + '/v1/reports/custom?format=JSON&onlyCurrent=true';
   const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' },

@@ -84,12 +84,18 @@ let r4 = res(); await handler({ headers: { authorization: 'Bearer s3cret' } }, r
   ck('a manager name that matches nobody is reported, not guessed', by['Sam Ng'].supervisorEmail === '' && o.unresolvedSupervisors.join() === 'Nobody There');
   const pref = normalizeOrg({ employees: [{ id: '1', firstName: 'Majd', preferredName: 'Jay', lastName: 'Khoury', workEmail: 'JKhoury@savills.us' }, { id: '2', firstName: 'Ann', lastName: 'Lo', supervisor: 'Majd Khoury' }] });
   ck('preferred name shown, legal name kept, manager found by legal name', pref.people[0].name === 'Jay Khoury' && pref.people[0].legalName === 'Majd Khoury' && pref.people[1].supervisorEmail === 'jkhoury@savills.us');
-  const realFetch = globalThis.fetch; let hit = '';
-  globalThis.fetch = async (url, opts) => { hit = (opts && opts.method || 'GET') + ' ' + url; return json(bw); };
-  try { const d = await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '123' }); ck('BAMBOO_REPORT_ID reads the saved report', hit === 'GET https://api.bamboohr.com/api/gateway.php/acme/v1/reports/123?format=JSON&onlyCurrent=true' && d.count === 4 && d.report === '123', hit);
+  const realFetch = globalThis.fetch; let hits = [];
+  const cr = { data: bw.employees.map(e => ({ firstName: e.firstName, lastName: e.lastName, reportsTo: e[4047] })), fields: [{ name: 'firstName', label: 'First Name' }, { name: 'lastName', label: 'Last Name' }, { name: 'reportsTo', label: 'Reports To' }], pagination: { total_records: 4, current_page: 1, total_pages: 1, next_page: null } };
+  globalThis.fetch = async (url) => { hits.push(url); return json(cr); };
+  try { const d = await fetchOrg({ subdomain: 'https://acme.bamboohr.com/home', key: 'k', reportId: '302' });
+    ck('BAMBOO_REPORT_ID runs the saved report through the Custom Reports API', hits[0] === 'https://acme.bamboohr.com/api/v1/custom-reports/302?page=1&page_size=1000' && hits.length === 1 && d.count === 4 && d.api === 'custom-reports', hits.join(' '));
+    ck('its rows and labels make the same tree', d.people.find(p => p.name === 'Jane Tester').supervisorEmail === 'name:majd khoury');
+    hits = []; globalThis.fetch = async (url) => { hits.push(url); return /custom-reports/.test(url) ? { ok: false, status: 404, headers: new Headers(), text: async () => '' } : json(bw); };
+    const d2 = await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '302' });
+    ck('the old company-report call is the fallback', hits[1] === 'https://api.bamboohr.com/api/gateway.php/acme/v1/reports/302?format=JSON&onlyCurrent=true' && d2.count === 4 && d2.api === 'reports', hits.join(' '));
     globalThis.fetch = async () => ({ ok: false, status: 403, headers: new Headers({ 'X-BambooHR-Error-Message': 'Insufficient permissions' }), text: async () => '' });
     let e403 = null; try { await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '302' }); } catch (e) { e403 = e; }
-    ck('a 403 says what it means and passes on BambooHR\'s reason', e403 && e403.status === 403 && /not allowed to see this report/.test(e403.detail) && /Insufficient permissions/.test(e403.detail), e403 && e403.detail);
+    ck('a 403 on both calls says what it means, names both, and passes on BambooHR\'s reason', e403 && e403.status === 403 && /custom report 302: the key works/.test(e403.detail) && /then company report 302/.test(e403.detail) && /Insufficient permissions/.test(e403.detail), e403 && e403.detail);
     let bad = null; try { await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '12/../x' }); } catch (e) { bad = e; } ck('a report id that is not a number is refused', !!bad);
   } finally { globalThis.fetch = realFetch; } }
 console.log(`\n${checks - fails}/${checks} daily-pull checks passed`);
