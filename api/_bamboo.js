@@ -21,6 +21,14 @@ export const ORG_FIELDS = ['id', 'displayName', 'firstName', 'lastName', 'prefer
    GET /v1/reports/{id}?format=JSON. Its columns are keyed by field id and
    labelled in report.fields; both are read, so a report with or without
    emails works. Without emails the tree is built from names (normalizeOrg). */
+/** BambooHR puts its reason in a header, often with an empty body. Say what
+    the status means too, so the toast on the Pull button is actionable. */
+const MEANS = { 401: 'the API key or subdomain is wrong', 403: 'the key works, but the BambooHR user who made it is not allowed to see this report or one of its fields (or has no API access)', 404: 'no such report or subdomain' };
+async function whyFailed(r, what) {
+  let body = ''; try { body = (await r.text()).trim(); } catch (e) {}
+  const hdr = (r.headers && r.headers.get && r.headers.get('x-bamboohr-error-message')) || '';
+  return [what + ': ' + (MEANS[r.status] || 'BambooHR refused the call'), hdr, body.slice(0, 200)].filter(Boolean).join(' — ');
+}
 export function bambooConfigured() { return !!(process.env.BAMBOO_SUBDOMAIN && process.env.BAMBOO_API_KEY); }
 
 export async function fetchOrg(opts) {
@@ -32,13 +40,13 @@ export async function fetchOrg(opts) {
     if (!/^\d+$/.test(reportId)) throw Object.assign(new Error('BAMBOO_REPORT_ID must be the report number from its BambooHR address.'), { code: 500 });
     const ru = 'https://api.bamboohr.com/api/gateway.php/' + encodeURIComponent(sub) + '/v1/reports/' + reportId + '?format=JSON&onlyCurrent=true';
     const rr = await fetch(ru, { headers: { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json' } });
-    if (!rr.ok) throw new BambooError(rr.status, (await rr.text()).slice(0, 300));
+    if (!rr.ok) throw new BambooError(rr.status, await whyFailed(rr, 'report ' + reportId));
     return normalizeOrg(await rr.json(), { pulledAt: new Date().toISOString(), elapsedMs: Date.now() - t0, report: reportId });
   }
   const url = 'https://api.bamboohr.com/api/gateway.php/' + encodeURIComponent(sub) + '/v1/reports/custom?format=JSON&onlyCurrent=true';
   const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Basic ' + Buffer.from(key + ':x').toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: 'PPM org chart', fields: ORG_FIELDS }) });
-  if (!r.ok) throw new BambooError(r.status, (await r.text()).slice(0, 300));
+  if (!r.ok) throw new BambooError(r.status, await whyFailed(r, 'custom report'));
   const j = await r.json();
   return normalizeOrg(j, { pulledAt: new Date().toISOString(), elapsedMs: Date.now() - t0 });
 }
