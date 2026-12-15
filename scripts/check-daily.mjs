@@ -87,6 +87,9 @@ let r4 = res(); await handler({ headers: { authorization: 'Bearer s3cret' } }, r
   const realFetch = globalThis.fetch; let hit = '';
   globalThis.fetch = async (url, opts) => { hit = (opts && opts.method || 'GET') + ' ' + url; return json(bw); };
   try { const d = await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '123' }); ck('BAMBOO_REPORT_ID reads the saved report', hit === 'GET https://api.bamboohr.com/api/gateway.php/acme/v1/reports/123?format=JSON&onlyCurrent=true' && d.count === 4 && d.report === '123', hit);
+    globalThis.fetch = async () => ({ ok: false, status: 403, headers: new Headers({ 'X-BambooHR-Error-Message': 'Insufficient permissions' }), text: async () => '' });
+    let e403 = null; try { await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '302' }); } catch (e) { e403 = e; }
+    ck('a 403 says what it means and passes on BambooHR\'s reason', e403 && e403.status === 403 && /not allowed to see this report/.test(e403.detail) && /Insufficient permissions/.test(e403.detail), e403 && e403.detail);
     let bad = null; try { await fetchOrg({ subdomain: 'acme', key: 'k', reportId: '12/../x' }); } catch (e) { bad = e; } ck('a report id that is not a number is refused', !!bad);
   } finally { globalThis.fetch = realFetch; } }
 console.log(`\n${checks - fails}/${checks} daily-pull checks passed`);

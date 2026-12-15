@@ -621,6 +621,14 @@
   function viewProjects() { return _viewProjects ? [..._viewProjects] : null; }
   /** Is this person (record or id) in the group being viewed? Hours under an
       id with no roster record (unmatched Clockify names) belong to no group. */
+  /* Clockify Reporting is narrower than the rest of a leader's team view:
+     only their org reports (BambooHR), never everyone staffed on their
+     projects. Set by the staffing page in the team view; null = no limit.
+     complianceRows reads it, so the tab, the nudges, the status email and
+     every Excel export follow it. */
+  let _viewClockifyTeam = null;
+  function setViewClockifyTeam(ids) { _viewClockifyTeam = Array.isArray(ids) ? new Set(ids) : null; }
+  function viewClockifyTeam() { return _viewClockifyTeam ? [..._viewClockifyTeam] : null; }
   function inView(p) {
     if (_viewTeam) { const id = (p && typeof p === 'object') ? p.id : p; if (!_viewTeam.has(id)) return false; }
     if (!_viewGroup) return true;
@@ -2310,6 +2318,7 @@
     const rows = [], untracked = [], left = [], placeholders = [];
     listPeople().forEach(person => {
       if (!inView(person)) return;
+      if (_viewClockifyTeam && !_viewClockifyTeam.has(person.id)) return;
       if (isPlaceholderPerson(person)) { placeholders.push(person); return; }   // an open role is need on a project, not someone to chase
       const logged = perPM[person.id] || {};
       if (person.isNewHire && !Object.keys(logged).length) return;   // a placeholder with no hours yet; one with hours has started
@@ -3746,7 +3755,7 @@
     listPeople, getPerson, savePerson, monthHours, setMonthHours, capacityHours,
     // practice group
     DEFAULT_GROUP, groupList, personGroup, setPersonGroup, setViewGroup, viewGroup, inView,
-    setWriteGuard, setViewTeam, viewTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
+    setWriteGuard, setViewTeam, viewTeam, setViewClockifyTeam, viewClockifyTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
     // allocations
     listAllocations, saveAllocation, deleteAllocation, personIdForName,
     distinctProjects, distinctClients, allocationWindow,

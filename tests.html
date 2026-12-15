@@ -2419,6 +2419,22 @@
       return comp.expect.early === true;
     });
 
+    test('Staffing · compliance', 'a leader\'s Clockify Reporting covers their org reports only, not everyone staffed on their projects', () => {
+      cleanStaff();
+      ST.savePerson({ id: 'stp_rep', name: 'Rita Report', title: 'PM', capacityPct: 100 });
+      ST.savePerson({ id: 'stp_out', name: 'Otto Outside', title: 'PM', capacityPct: 100 });
+      ['stp_rep', 'stp_out'].forEach(id => ST.saveAllocation({ id: 'al_' + id, personId: id, personName: id, project: 'Qx Leader Fixture', start: '2026-06', end: '2026-12', pct: 100 }));
+      ST.commitClockify({ ok: true, months: ['2026-07'], agg: { 'stp_rep|Qx Leader Fixture|2026-07': 100, 'stp_out|Qx Leader Fixture|2026-07': 100 }, titles: {} }, 'merge');
+      const who = () => ST.complianceRows(['2026-07'], { now: '2026-09-03T12:00:00Z' }).rows.map(r => r.person.id).filter(id => /^stp_(rep|out)$/.test(id)).sort().join();
+      ST.setViewTeam(['stp_rep', 'stp_out']);           // the team view: org report + someone on the leader's project
+      const team = who();
+      ST.setViewClockifyTeam(['stp_rep']);              // Clockify Reporting: the org report only
+      const clock = who();
+      ST.setViewClockifyTeam(null); ST.setViewTeam(null);
+      const all = who();
+      return (team === 'stp_out,stp_rep' && clock === 'stp_rep' && all === 'stp_out,stp_rep') || JSON.stringify({ team, clock, all });
+    });
+
     test('Staffing · compliance', 'a month with no allocation is still expected once someone has started logging', () => {
       cleanStaff();
       ST.savePerson({ id: 'stp_am', name: 'Amelia Fixture', title: 'AD', capacityPct: 100 });
