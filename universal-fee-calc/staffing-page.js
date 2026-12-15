@@ -2915,6 +2915,78 @@
     finally { if (btn) { btn.disabled = false; btn.textContent = orig; } }
   }
 
+  /* ---------- the org chart editor (Data Sources ④) ----------
+     BambooHR is the starting point; an admin fixes what it gets wrong here:
+     who someone reports to, which roster person an org record is, someone to
+     leave out, someone BambooHR doesn't have. Edits are kept on top of the
+     pull (UFC_Staff.setOrgEdit), so the next pull doesn't undo them. */
+  const orgEd = { open: false, q: '', only: false };
+  function orgLabels() {
+    const people = Object.values(S.orgDb().people); const seen = {};
+    people.forEach(p => { seen[p.name] = (seen[p.name] || 0) + 1; });
+    const toKey = {}, toLabel = {};
+    people.forEach(p => { const l = seen[p.name] > 1 ? p.name + ' (' + (p.title || p.email) + ')' : p.name; toKey[l.toLowerCase()] = p.email; toLabel[p.email] = l; });
+    return { toKey, toLabel };
+  }
+  function orgEditorHtml() {
+    const o = S.orgDb(), m = S.orgMatch(); const people = Object.values(o.people);
+    const raw = S.orgRaw().people; const edits = S.orgEdits(); const { toLabel } = orgLabels();
+    if (!people.length && !edits.length) return '';
+    const roster = S.listPeople().filter(p => !p.isPool && p.active !== false).sort((a, b) => a.name.localeCompare(b.name));
+    const q = orgEd.q.trim().toLowerCase();
+    let list = people.filter(p => !orgEd.only || p.edited || p.added);
+    if (q) list = list.filter(p => (p.name + ' ' + p.title + ' ' + (p.supervisor || '') + ' ' + p.email).toLowerCase().includes(q));
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    const shown = list.slice(0, 80);
+    const hidden = edits.filter(e => e.hidden);
+    const rosterOpts = (p) => { const cur = 'rosterId' in p ? p.rosterId : (m.byOrgEmail[p.email] || ''); const auto = 'rosterId' in p ? '' : ' selected';
+      return `<option value="__auto__"${auto}>${m.byOrgEmail[p.email] && !('rosterId' in p) ? 'Matched: ' + esc((S.getPerson(m.byOrgEmail[p.email]) || {}).name || '') : 'No match found'}</option><option value=""${'rosterId' in p && !p.rosterId ? ' selected' : ''}>Not on the roster</option>` + roster.map(r => `<option value="${esc(r.id)}"${'rosterId' in p && cur === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join(''); };
+    const rows = shown.map(p => {
+      const was = p.edited && 'bambooManager' in p && p.bambooManager !== p.supervisorEmail ? `<div class="vmini">BambooHR: ${esc((raw[p.bambooManager] || {}).name || p.bambooManager || 'nobody')}</div>` : '';
+      return `<tr data-k="${esc(p.email)}"${p.edited || p.added ? ' style="background:#fff8e6"' : ''}>
+        <td style="padding:5px 8px"><b>${esc(p.name)}</b>${p.title ? ` <span class="vmini">${esc(p.title)}</span>` : ''}${p.added ? ' <span class="vmini" style="color:var(--sav-red)">added here</span>' : ''}</td>
+        <td style="padding:5px 8px"><input list="org-names" class="oe-mgr" value="${esc(p.supervisorEmail ? (toLabel[p.supervisorEmail] || p.supervisor || p.supervisorEmail) : '')}" placeholder="Nobody" style="width:200px">${was}</td>
+        <td style="padding:5px 8px"><select class="oe-roster" style="max-width:220px">${rosterOpts(p)}</select></td>
+        <td style="padding:5px 8px;white-space:nowrap">${p.added ? '<button class="btn btn-secondary oe-reset" title="Take this hand-added person off the org chart">Remove</button>' : (p.edited ? '<button class="btn btn-secondary oe-reset" title="Back to what BambooHR says">Undo edits</button> ' : '') + '<button class="btn btn-secondary oe-hide" title="Leave this person out of the org chart">Hide</button>'}</td></tr>`;
+    }).join('');
+    return `<details id="oe-details"${orgEd.open ? ' open' : ''} style="margin-top:12px"><summary style="cursor:pointer;font-weight:700">✎ Edit the org chart${edits.length ? ` <span class="vmini">· ${edits.length} edit${edits.length === 1 ? '' : 's'} kept on top of BambooHR</span>` : ''}</summary>
+      <p class="vmini" style="margin:6px 0 8px">Change who someone reports to, which roster person they are, or leave them out. Your edits stay in place when the org chart is pulled again, and each row shows what BambooHR says underneath.</p>
+      <div class="toolbar" style="gap:8px;flex-wrap:wrap"><input type="search" id="oe-q" placeholder="Find a person, title or manager…" value="${esc(orgEd.q)}" style="min-width:260px">
+        <label class="vmini"><input type="checkbox" id="oe-only"${orgEd.only ? ' checked' : ''}> Only edited</label>
+        <span class="vmini">${list.length} of ${people.length}${list.length > shown.length ? ' · showing the first ' + shown.length + ', search to narrow' : ''}</span></div>
+      <datalist id="org-names">${Object.values(toLabel).sort().map(l => `<option value="${esc(l)}">`).join('')}</datalist>
+      <div style="max-height:420px;overflow:auto;border:1px solid #EFEDE7"><table style="width:100%;border-collapse:collapse;font-size:12.5px"><thead><tr style="text-align:left;background:#f6f4ef"><th style="padding:5px 8px">Person</th><th style="padding:5px 8px">Reports to</th><th style="padding:5px 8px">On the roster as</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="4" style="padding:10px" class="vmini">Nobody matches.</td></tr>'}</tbody></table></div>
+      <div class="toolbar" style="gap:8px;margin-top:8px;flex-wrap:wrap"><b class="vmini">Add someone BambooHR doesn't have:</b><input id="oe-add-name" placeholder="Name"><input id="oe-add-title" placeholder="Title (optional)"><input id="oe-add-mgr" list="org-names" placeholder="Reports to"><button class="btn btn-secondary" id="oe-add">Add</button></div>
+      ${hidden.length ? `<div class="vmini" style="margin-top:8px">Hidden: ${hidden.map(e => `${esc((e.bamboo && e.bamboo.name) || (e.added && e.added.name) || e.key)} <a href="#" class="oe-unhide" data-k="${esc(e.key)}">show again</a>`).join(' · ')}</div>` : ''}
+    </details>`;
+  }
+  function refreshOrgEditor(msg) {
+    const box = $('#org-editor'); if (!box) return;
+    box.innerHTML = orgEditorHtml(); wireOrgEditor();
+    if (msg) toast(msg, 'ok');
+  }
+  function orgEditDo(fn, msg) {
+    try { fn(); } catch (e) { UFC_UI.toast(e.message || String(e)); refreshOrgEditor(); return; }
+    if (msg) toast(msg, 'ok');
+    renderAll();   // the card's match counts and every team view follow the edit
+  }
+  function wireOrgEditor() {
+    const d = $('#oe-details'); if (!d) return;
+    d.ontoggle = () => { orgEd.open = d.open; };
+    const q = $('#oe-q'); if (q) q.oninput = () => { orgEd.q = q.value; const pos = q.selectionStart; refreshOrgEditor(); const q2 = $('#oe-q'); if (q2) { q2.focus(); try { q2.setSelectionRange(pos, pos); } catch (e) {} } };
+    const only = $('#oe-only'); if (only) only.onchange = () => { orgEd.only = only.checked; refreshOrgEditor(); };
+    const keyOf = (el) => el.closest('tr').dataset.k;
+    const nameOf = (k) => (S.orgDb().people[k] || {}).name || k;
+    const typed = (v) => { const t = String(v || '').trim(); if (!t) return ''; const { toKey } = orgLabels(); const k = toKey[t.toLowerCase()]; if (!k) throw new Error('"' + t + '" is not on the org chart. Pick a name from the list, or add them below first.'); return k; };
+    $$('#org-editor .oe-mgr').forEach(inp => inp.onchange = () => { const k = keyOf(inp); orgEditDo(() => S.setOrgEdit(k, { manager: typed(inp.value) }), nameOf(k) + ' now reports to ' + (inp.value.trim() || 'nobody') + '.'); });
+    $$('#org-editor .oe-roster').forEach(sel => sel.onchange = () => { const k = keyOf(sel); orgEditDo(() => S.setOrgEdit(k, { rosterId: sel.value === '__auto__' ? null : sel.value }), 'Roster match for ' + nameOf(k) + ' saved.'); });
+    $$('#org-editor .oe-reset').forEach(b => b.onclick = () => { const k = keyOf(b); const n = nameOf(k); orgEditDo(() => S.setOrgEdit(k, null), n + ' is back to what BambooHR says.'); });
+    $$('#org-editor .oe-hide').forEach(b => b.onclick = () => { const k = keyOf(b); const n = nameOf(k); orgEditDo(() => S.setOrgEdit(k, { hidden: true }), n + ' is hidden from the org chart.'); });
+    $$('#org-editor .oe-unhide').forEach(a => a.onclick = (e) => { e.preventDefault(); orgEditDo(() => S.setOrgEdit(a.dataset.k, { hidden: null }), 'Shown again.'); });
+    const add = $('#oe-add'); if (add) add.onclick = () => { const n = $('#oe-add-name').value, t = $('#oe-add-title').value, mg = $('#oe-add-mgr').value; orgEditDo(() => S.addOrgPerson(n, t, typed(mg)), cleanToast(n) + ' added to the org chart.'); };
+  }
+  const cleanToast = (n) => String(n || '').trim();
+
   /* ---------- staff.json sync (Box) — makes the matrix + notes a shared,
      living document instead of per-browser state ---------- */
   function setStoreNote(mode, extra) {
@@ -3122,9 +3194,11 @@
         <div class="note-txt">${o.pulledAt ? `${dot(oDot)}<b>${o.count}</b> people, pulled ${esc(agoTxt(o.pulledAt))} <span class="vmini">· ${new Date(o.pulledAt).toLocaleString()}</span> · <b>${Object.keys(m.byOrgEmail).length}</b> matched to the roster, <b>${m.unmatched.length}</b> in the org chart but not on the roster, <b>${m.rosterUnmatched.length}</b> on the roster but not in the org chart.` : `${dot('bad')}No org chart yet. The daily pull (<code>api/org-daily</code>) writes <code>org-latest.json</code> into Box every morning once <code>BAMBOO_SUBDOMAIN</code>, <code>BAMBOO_API_KEY</code> and (for the BW report) <code>BAMBOO_REPORT_ID</code> are set in Vercel; or pull it now. A 403 means BambooHR took the key but the person who made it can't see that report or its fields.`}
           <button class="btn btn-secondary" id="org-pull" style="margin-left:10px">⟳ Pull org chart now</button></div>
         ${(o.unresolved || []).length ? `<div class="vmini" style="padding:8px 0 0;color:var(--sav-red)">"Reports to" names in BambooHR that match nobody in the report, so those people have no manager here: ${o.unresolved.slice(0, 12).map(esc).join(', ')}${o.unresolved.length > 12 ? ' and ' + (o.unresolved.length - 12) + ' more' : ''}.</div>` : ''}${o.pulledAt ? `<div class="vmini" style="padding:8px 0 0">Largest teams: ${mgrs.map(x => `<b>${esc(x.name)}</b> ${x.reports}`).join(' · ') || '—'}${m.rosterUnmatched.length ? `<br>On the roster, not in the org chart: ${m.rosterUnmatched.slice(0, 12).map(p => esc(p.name)).join(', ')}${m.rosterUnmatched.length > 12 ? ' and ' + (m.rosterUnmatched.length - 12) + ' more' : ''} — a typed email on the roster (Clockify Reporting → nudges) is how a name is matched when the names differ.` : ''}</div>` : ''}
+        <div id="org-editor">${orgEditorHtml()}</div>
       </div>`; }
     $('#p-sources').innerHTML = html;
     { const b = $('#org-pull'); if (b) b.onclick = () => pullOrgNow(b); }
+    wireOrgEditor();
     wireImport();
     wireGoto('#p-sources');
     const mr = $('#src-reimport'); if (mr) mr.onclick = () => $('#matrix-file').click();

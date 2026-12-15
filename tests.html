@@ -1808,6 +1808,40 @@
              sq(sc.people.join(), 'stp_jay,stp_jane,stp_lee', 'Jay signs in and sees everyone under him, two levels down') &&
              sq(ST.orgDb().unresolved.join(), 'Nobody There', 'unmatched "Reports to" names are kept for the Data Sources card');
     });
+    test('Staffing · org chart · hand edits', 'an admin can change who someone reports to, fix a roster match, hide or add a person; the edits survive the next BambooHR pull and a Box merge, and Undo goes back to BambooHR', () => {
+      freshTrail(); const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
+      ST.savePerson({ id: 'stp_jay', name: 'Jay Khoury', capacityPct: 100, active: true });
+      ST.savePerson({ id: 'stp_ann', name: 'Ann Lo', capacityPct: 100, active: true });
+      ST.savePerson({ id: 'stp_bob', name: 'Robert Diff', capacityPct: 100, active: true });
+      const pull = (at) => ST.setOrg({ pulledAt: at, source: 'bamboohr', people: [
+        { id: '1', name: 'Majd Khoury', email: 'name:majd khoury', supervisorEmail: '' },
+        { id: '2', name: 'Kim Boss', email: 'name:kim boss', supervisorEmail: '' },
+        { id: '3', name: 'Ann Lo', email: 'name:ann lo', supervisorEmail: 'name:kim boss' },
+        { id: '4', name: 'Bob Different', email: 'name:bob different', supervisorEmail: 'name:majd khoury' } ] });
+      pull('2026-12-15T10:00:00Z');
+      const team = () => ST.teamPeople('jay@x.com', 'Jay Khoury').ids.join();
+      const before = team();
+      ST.setOrgEdit('name:ann lo', { manager: 'name:majd khoury' });
+      ST.setOrgEdit('name:bob different', { rosterId: 'stp_bob' });
+      const k = ST.addOrgPerson('Nora New', 'Analyst', 'name:majd khoury');
+      const edited = team(); const ann = ST.orgDb().people['name:ann lo']; const nora = ST.orgDb().people[k].name; const under = ST.orgTeam('name:majd khoury').map(p => p.name).sort().join();
+      pull('2026-12-16T10:00:00Z');
+      const afterPull = team();
+      const remote = JSON.parse(JSON.stringify(ST.readDb())); const local = JSON.parse(JSON.stringify(ST.readDb()));
+      delete remote.org; delete remote.orgEdits;
+      const merged = ST.mergeStaffDb(remote, local);
+      ST.setOrgEdit('name:kim boss', { hidden: true });
+      const hiddenGone = !ST.orgDb().people['name:kim boss'] && !!ST.orgRaw().people['name:kim boss'];
+      ST.setOrgEdit('name:ann lo', null);
+      const undone = ST.orgDb().people['name:ann lo'].supervisorEmail;
+      let selfErr = null; try { ST.setOrgEdit('name:ann lo', { manager: 'name:ann lo' }); } catch (e) { selfErr = e.message; }
+      return sq(before, 'stp_jay', 'Bob is not matched by name alone') &&
+             sq(edited, 'stp_jay,stp_ann,stp_bob', 'Ann moved under Jay, Bob matched by hand') && sq(ann.bambooManager, 'name:kim boss', 'what BambooHR said is kept beside the edit') &&
+             sq(nora, 'Nora New', 'a hand-added person is on the chart') && sq(under, 'Ann Lo,Bob Different,Nora New', 'and under her manager') &&
+             sq(afterPull, edited, 'a new pull keeps the edits') && sq(!!(merged.org && merged.orgEdits && merged.orgEdits['name:ann lo']), true, 'a Box merge keeps the org chart and the edits') &&
+             sq(hiddenGone, true, 'hidden from the chart, still in the BambooHR copy') && sq(undone, 'name:kim boss', 'Undo goes back to BambooHR') && sq(!!selfErr, true, 'nobody reports to themselves') &&
+             sq(trail('staff-org-edit').length >= 5, true, 'every edit is on the trail');
+    });
     test('Maintenance mode', 'every writer a person can trigger is refused, a superuser is not, and nothing is written', () => {
       const prevId = S.getRealIdentity && S.getRealIdentity();
       const prevFee = localStorage.getItem('savills-ppm-fee-db:v1'), prevRev = localStorage.getItem('savills-ppm-revenue-db:v1');
