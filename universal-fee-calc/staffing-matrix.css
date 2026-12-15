@@ -337,3 +337,15 @@ body.team-view a[data-goto-tab=sources], body.team-view a[data-goto-tab=mapping]
 /* A second (third…) row for the same person / project under one drawer: the label is muted and arrowed so the group reads as one. */
 .drawer-tr.same-again td.who.dproj { color:var(--sav-steel); }
 .drawer-tr.same-again td.who.dproj .again { color:#c9cdd3; font-weight:400; }
+
+/* Mapping navigator — section switch plus client / project / person / group
+   pickers, pinned to the top while the long lists scroll (Dec 2026). */
+.map-nav { position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 0 14px; padding:10px 12px; background:#fff; border:1px solid rgba(37,39,58,0.14); border-left:4px solid var(--sav-navy); box-shadow:0 2px 6px rgba(37,39,58,0.06); }
+.map-nav-seg { display:inline-flex; border:1px solid rgba(37,39,58,0.25); }
+.map-nav-seg button { appearance:none; border:0; background:#fff; cursor:pointer; font-family:var(--font-display); font-size:12px; font-weight:700; color:var(--sav-steel); padding:7px 14px; }
+.map-nav-seg button + button { border-left:1px solid rgba(37,39,58,0.18); }
+.map-nav-seg button.on { background:var(--sav-navy); color:#fff; }
+.map-nav-n { display:inline-block; min-width:16px; padding:0 5px; margin-left:4px; border-radius:8px; background:#C0392B; color:#fff; font-size:10.5px; line-height:16px; text-align:center; }
+.map-nav select, .map-nav input[type=search] { font-family:var(--font-body); font-size:13px; padding:7px 10px; border:1px solid rgba(37,39,58,0.22); max-width:260px; }
+.map-nav input[type=search] { flex:1 1 160px; max-width:none; }
+.map-nav #map-clear { padding:6px 10px; font-size:10.5px; }

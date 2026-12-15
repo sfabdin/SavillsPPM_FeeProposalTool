@@ -93,6 +93,10 @@
     clockifyReport: null, clockifyRaw: null,
     editingAlloc: null,
     mapSearch: '', mapOnlyProblems: false, mapAllFee: false, clockifyNames: null,
+    /* Mapping navigator (Dec 2026, "the scroll takes forever"): which part of
+       the tab is on screen, and a client / project / person / group pick. */
+    mapView: (() => { try { const v = localStorage.getItem('ufc_staff_mapview_v1'); return ['projects', 'people', 'titles', 'all'].includes(v) ? v : 'projects'; } catch (e) { return 'projects'; } })(),
+    mapClient: '', mapProject: '', mapPerson: '', mapGroup: '',
     compSearch: '', compSort: { key: 'behind', dir: -1 },   // Clockify Reporting table: filter + column sort
     compView: 'summary',                                    // 'summary' (grouped + sparklines) | 'grid' (month detail)
     bridgeOpen: false,                                      // "contract staffing" card starts rolled up — it can dwarf the page
@@ -1856,6 +1860,9 @@
     Object.keys(AXk).forEach(k => { if (/^(fee|int):/.test(k) && !rowKeys.has(k)) rowKeys.set(k, S.describeKey(k)); });
     S.INTERNAL_ORDER.forEach(k => { if (!rowKeys.has('int:' + k)) rowKeys.set('int:' + k, S.describeKey('int:' + k)); });
     if (state.mapAllFee || q) feeList.forEach(p => { if (!rowKeys.has('fee:' + p.id) && (!q || (p.label + ' ' + p.client).toLowerCase().includes(q) || state.mapAllFee)) rowKeys.set('fee:' + p.id, S.describeKey('fee:' + p.id)); });
+    // a client or project picked in the navigator reaches past the default list
+    if (state.mapClient) feeList.forEach(p => { if (!rowKeys.has('fee:' + p.id) && (p.client || '') === state.mapClient) rowKeys.set('fee:' + p.id, S.describeKey('fee:' + p.id)); });
+    if (state.mapProject && !rowKeys.has(state.mapProject) && /^(fee|int):/.test(state.mapProject)) { const d = S.describeKey(state.mapProject); if (d && d.label) rowKeys.set(state.mapProject, d); }
     const feeRows = [...rowKeys.values()].sort((a, b) => (a.internal ? 1 : 0) - (b.internal ? 1 : 0) || a.label.localeCompare(b.label));
     const ckBadge = (c, rowKey) => {
       const how = c.via === 'mapped' ? 'pinned' : c.via === 'salesforce' ? 'Salesforce id' : c.via === 'rule' ? 'internal rule' : c.via === 'auto' ? 'guessed from the name — not confirmed' : 'exact name';
@@ -1871,6 +1878,8 @@
       if (isProblem) problems++;
       if (q && !(p.label + ' ' + p.client + ' ' + cks.map(c => c.name).join(' ')).toLowerCase().includes(q)) return;
       if (state.mapOnlyProblems && !isProblem) return;
+      if (state.mapClient && (p.client || '') !== state.mapClient) return;
+      if (state.mapProject && p.key !== state.mapProject) return;
       shown++;
       const ckCell = cks.length ? cks.map(c => ckBadge(c, p.key)).join('') : `<span class="no-link" style="margin:0">${silent ? 'planned, but no Clockify project lands here — hours cannot reach it' : p.internal ? 'nothing lands here' : 'nothing lands here'}</span>`;
       rows += `<tr>
@@ -1883,7 +1892,12 @@
     const ckPick = ckRows.slice().sort((a, b) => (a.unmapped ? 0 : 1) - (b.unmapped ? 0 : 1) || b.hours - a.hours);
     const ckDatalist = `<datalist id="ck-dl">${ckPick.map(c => `<option value="${esc(c.name)}" label="${esc(c.ignored ? 'ignored' : c.unmapped ? 'UNMAPPED' + (c.hours ? ' · ' + fmtH(c.hours) + ' h' : '') : '→ ' + c.label)}"></option>`).join('')}</datalist>`;
     // Clockify projects with hours and no fee project — the other way in
-    const unmappedRows = ckRows.filter(r => r.unmapped).filter(r => !q || (r.name + ' ' + (ckClient[r.name.toLowerCase()] || '')).toLowerCase().includes(q));
+    /* with a client (or a project) picked, keep the unmapped Clockify projects
+       that look like that client — by the Clockify client or the project name */
+    const pickClient = state.mapClient || (state.mapProject ? ((S.describeKey(state.mapProject) || {}).client || '') : '');
+    const clientWord = String(pickClient).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).find(w => w.length > 2 && !/^(the|inc|llc|corp|co|ltd|and)$/.test(w)) || '';
+    const unmappedRows = ckRows.filter(r => r.unmapped).filter(r => !q || (r.name + ' ' + (ckClient[r.name.toLowerCase()] || '')).toLowerCase().includes(q))
+      .filter(r => !pickClient || (clientWord && (r.name + ' ' + (ckClient[r.name.toLowerCase()] || '')).toLowerCase().includes(clientWord)));
     problems += ckRows.filter(r => r.unmapped).length;
     const unmappedSection = unmappedRows.length ? `<h3 style="font-family:var(--font-display);font-size:13px;color:var(--sav-navy);margin:22px 0 8px">Clockify projects with no fee project <span class="note-txt" style="font-weight:400">(${unmappedRows.length} · ${fmtH(unmappedRows.reduce((t, r) => t + r.hours, 0))} h shown as “no project” until mapped — pick the fee project, or Ignore non-project time)</span></h3>
       <table class="dt"><thead><tr><th style="width:34%">③ Clockify project</th><th class="num" style="width:80px">Hours</th><th>Map to ② fee project / internal line</th></tr></thead><tbody>${unmappedRows.map(r => `<tr><td class="pname">${esc(r.name)}${r.detached ? ' <span class="nh-tag" style="background:#eee8e3;color:#79828c" title="Unmapped on purpose — no automatic match is applied">unmapped by hand</span>' : ''}<div class="vmini">${esc(ckClient[r.name.toLowerCase()] || '')}${r.plannedRows ? ` · planned under this name too (${r.plannedRows} row${r.plannedRows === 1 ? '' : 's'}) — mapping it moves both` : ''}${r.detached ? ` · <a href="#" data-automap-ck="${esc(r.name)}">try the automatic match again</a>` : ''}</div></td><td class="num">${r.hours ? fmtH(r.hours) : '—'}</td><td><input list="target-dl" data-map-ck="${esc(r.name)}" class="fee-link-sel" style="width:60%" placeholder="type the fee project…"> <button class="btn sm ghost" data-ignore-proj="${esc(r.name)}" title="Not project work — never count these hours">Ignore</button></td></tr>`).join('')}</tbody></table>` : '';
@@ -1899,6 +1913,8 @@
       if (isProblem) pplProblems++;
       if (q && !p.name.toLowerCase().includes(q)) return;
       if (state.mapOnlyProblems && !isProblem) return;
+      if (state.mapPerson && p.id !== state.mapPerson) return;
+      if (state.mapGroup && S.personGroup(p) !== state.mapGroup) return;
       const cell = hits.length
         ? hits.map(u => { const saved = userMaps[u.name.toLowerCase().replace(/\s+/g, ' ').trim()] === p.id; return `<span class="badge active" title="${esc(u.email)}${saved ? ' · pinned mapping' : ' · name match'}">${esc(u.name)} <a href="#" data-unmap-user="${esc(u.name)}" data-unmap-pid="${esc(p.id)}" data-unmap-saved="${saved ? 1 : 0}" style="color:inherit;text-decoration:none;font-weight:800" title="Not this person — remove">✕</a></span>`; }).join(' ')
         : (ckUsers.length ? '<span class="no-link" style="margin:0">no Clockify user matches — their hours are being DROPPED at import</span>' : '<span class="vmini">user list unavailable</span>');
@@ -1926,12 +1942,13 @@
        does not know yet. Their hours are dropped at import until they exist. */
     const nk = (n) => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim();
     const people = S.listPeople();
+    const pickedPerson = state.mapPerson ? S.getPerson(state.mapPerson) : null;
     const orphans = ckUsers.filter(u => {
       if (/^(inactive|deactivated)$/i.test(u.status || '')) return false;
       const m = userMaps[nk(u.name)];
       if (m) return false;                                          // mapped to someone, or ignored
       return !people.some(p => S.namesMatch(p.name, u.name) && !S.userExcluded(u.name, p.id));
-    }).filter(u => !q || u.name.toLowerCase().includes(q));
+    }).filter(u => !q || u.name.toLowerCase().includes(q)).filter(u => !pickedPerson || S.namesMatch(pickedPerson.name, u.name));
     const orphanSection = orphans.length ? `<div class="note-txt" style="margin:14px 0 6px;padding:10px 14px;background:#fdf3d7;border-left:3px solid #e8b563;color:#4a4f5e">
         <b>${orphans.length} Clockify user${orphans.length === 1 ? ' is' : 's are'} not on the roster</b> — their hours are dropped at import until they are. Add them here (they land on the next pull), or ignore non-delivery staff.
         <table class="dt" style="margin-top:8px"><tbody>${orphans.map(u => `<tr><td class="pname">${esc(u.name)}<div class="vmini">${esc(u.title || '')}${u.title && u.email ? ' · ' : ''}${esc(u.email || '')}</div></td>
@@ -1940,7 +1957,7 @@
        aside: ignored, or on nobody's roster row. An ignored login that looks
        like someone on the roster is almost always a mistake (Christine
        Freed, December 2026), so it leads, in red, with a one-click fix. */
-    const skipped = S.skippedLogins ? S.skippedLogins().filter(u => !q || u.name.toLowerCase().includes(q)) : [];
+    const skipped = S.skippedLogins ? S.skippedLogins().filter(u => !q || u.name.toLowerCase().includes(q)).filter(u => !pickedPerson || (u.looksLike && u.looksLike.id === pickedPerson.id) || S.namesMatch(pickedPerson.name, u.name)) : [];
     const skippedSection = skipped.length ? (() => {
       const bad = skipped.filter(u => u.looksLike).length;
       const tot = skipped.reduce((t, u) => t + u.hours, 0);
@@ -1984,10 +2001,31 @@
     const flagIds = Object.keys(flags);
     const flagQueue = flagIds.length ? `<div class="lv-queue"><div class="lv-queue-h">⚑ ${flagIds.length} mapping flag${flagIds.length === 1 ? '' : 's'} from revenue leaders <span class="note-txt" style="font-weight:400">— they could not fix these from their view: the Clockify project belongs to another fee project, or the link is wrong. Fix the mapping below, then resolve.</span></div>
         <table class="dt"><thead><tr><th>Fee project</th><th>Flagged by</th><th>When</th><th>Note</th><th></th></tr></thead><tbody>${flagIds.map(id => { const f = flags[id]; const fp = feeList.find(x => x.id === id); return `<tr><td class="pname">${esc(fp ? fp.label : (f.feeName || id))}</td><td>${esc(f.byName || f.by || '')}</td><td>${esc(new Date(f.at).toLocaleString())}</td><td>${esc(f.note || '')}</td><td><button class="btn sm" data-flag-resolve="${esc(id)}">Resolved</button></td></tr>`; }).join('')}</tbody></table></div>` : '';
-    $('#p-mapping').innerHTML = `${banner}${flagQueue}
+    /* NAVIGATOR — pick which part of the tab is on screen (projects, people,
+       job titles, or everything), then narrow it to a client, a project, a
+       person or a group. Sticks to the top while the list scrolls. */
+    const view = state.mapView;
+    const showProj = view === 'projects' || view === 'all';
+    const showPpl = view === 'people' || view === 'all';
+    const showTitles = view === 'titles' || view === 'all';
+    const pplAlerts = pplProblems + orphans.length + skipped.length;
+    const navBtn = (v, label, n) => `<button type="button" class="${view === v ? 'on' : ''}" data-map-view="${v}">${label}${n ? ` <span class="map-nav-n" title="needs attention">${n}</span>` : ''}</button>`;
+    const clientOpts = [...new Set(feeList.map(p => p.client || '').filter(Boolean))].sort((x, y) => x.localeCompare(y));
+    const projPick = feeList.filter(p => !state.mapClient || (p.client || '') === state.mapClient).slice().sort((x, y) => (x.client || '').localeCompare(y.client || '') || x.label.localeCompare(y.label));
+    const projByClient = {}; projPick.forEach(p => (projByClient[p.client || '—'] = projByClient[p.client || '—'] || []).push(p));
+    const projSelect = `<select id="map-project" title="Show one fee project and the Clockify projects feeding it"><option value="">All projects${state.mapClient ? ' for this client' : ''}</option>${Object.keys(projByClient).map(c => `<optgroup label="${esc(c)}">${projByClient[c].map(p => `<option value="fee:${esc(p.id)}" ${state.mapProject === 'fee:' + p.id ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</optgroup>`).join('')}${state.mapClient ? '' : `<optgroup label="Internal lines">${S.INTERNAL_ORDER.map(k => `<option value="int:${esc(k)}" ${state.mapProject === 'int:' + k ? 'selected' : ''}>${esc((S.describeKey('int:' + k) || {}).label || k)}</option>`).join('')}</optgroup>`}</select>`;
+    const pickers = (showProj ? `<select id="map-client" title="Show one client's fee projects"><option value="">All clients</option>${clientOpts.map(c => `<option value="${esc(c)}" ${state.mapClient === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>${projSelect}` : '')
+      + (showPpl ? `<select id="map-person" title="Show one person's Clockify login, group and employment"><option value="">All people</option>${S.listPeople().slice().sort((x, y) => x.name.localeCompare(y.name)).map(p => `<option value="${esc(p.id)}" ${state.mapPerson === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><select id="map-group" title="Show one practice group's people"><option value="">All groups</option>${S.groupList().map(g => `<option value="${esc(g)}" ${state.mapGroup === g ? 'selected' : ''}>${esc(groupShort(g))}</option>`).join('')}</select>` : '');
+    const narrowed = (showProj && (state.mapClient || state.mapProject)) || (showPpl && (state.mapPerson || state.mapGroup)) || q || state.mapOnlyProblems;
+    const nav = `<div class="map-nav" id="map-nav">
+        <div class="map-nav-seg" role="tablist" aria-label="Mapping sections">${navBtn('projects', 'Projects', problems)}${navBtn('people', 'People', pplAlerts)}${navBtn('titles', 'Job titles', titleSection ? titleProblems : 0)}${navBtn('all', 'Everything', 0)}</div>
+        ${pickers}
+        <input type="search" id="map-search" placeholder="${view === 'people' ? 'Find a person or Clockify login…' : view === 'titles' ? 'Find…' : 'Find a fee project, client or Clockify project…'}" value="${esc(state.mapSearch)}">
+        <label class="chk" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px"><input type="checkbox" id="map-problems" ${state.mapOnlyProblems ? 'checked' : ''}> Only problems</label>
+        ${narrowed ? '<button type="button" class="btn sm ghost" id="map-clear">✕ Clear</button>' : ''}
+      </div>`;
+    $('#p-mapping').innerHTML = `${banner}${nav}${showProj ? `${flagQueue}
       <div class="toolbar">
-        <input type="search" id="map-search" placeholder="Find a fee project or a Clockify project…" value="${esc(state.mapSearch)}">
-        <label class="chk" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px"><input type="checkbox" id="map-problems" ${state.mapOnlyProblems ? 'checked' : ''}> Only problems (${problems})</label>
         <label class="chk" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px" title="By default only planned projects and projects with hours are listed"><input type="checkbox" id="map-all-fee" ${state.mapAllFee ? 'checked' : ''}> Every fee project (${feeList.length})</label>
         <span class="grow"></span>
         <button class="btn btn-ghost" id="map-refresh" title="Re-pull the Clockify project list">⟳ Refresh Clockify list</button>
@@ -1997,13 +2035,21 @@
       <div class="note-txt" style="margin-top:6px">${shown} of ${feeRows.length} projects shown${state.mapAllFee ? '' : ' · planned projects and projects with hours; tick “Every fee project” or search to reach the rest'}.</div>
       ${ckDatalist}${targetDatalist()}
       <div style="margin-top:18px">${legacySectionHtml()}</div>
-      ${unmappedSection}
-      ${pplSection}
-      ${titleSection}`;
+      ${unmappedSection}` : ''}
+      ${showPpl ? pplSection : ''}
+      ${showTitles ? (titleSection || '<div class="empty">The rate grid is not loaded, so job titles cannot be checked here.</div>') : ''}`;
     $$('#p-mapping [data-flag-resolve]').forEach(b => b.onclick = () => { S.clearMappingFlag(b.dataset.flagResolve); toast('Flag resolved.', 'ok'); renderMapping(); });
     $('#map-search').oninput = searchBox('#map-search', v => { state.mapSearch = v; renderMapping(); });
     $('#map-problems').onchange = (e) => { state.mapOnlyProblems = e.target.checked; renderMapping(); };
-    $('#map-all-fee').onchange = (e) => { state.mapAllFee = e.target.checked; renderMapping(); };
+    const allFee = $('#map-all-fee'); if (allFee) allFee.onchange = (e) => { state.mapAllFee = e.target.checked; renderMapping(); };
+    const toTop = () => { const n = $('#map-nav'); if (n && n.getBoundingClientRect().top < 0) n.scrollIntoView({ block: 'start' }); };
+    $$('#p-mapping [data-map-view]').forEach(b => b.onclick = () => { state.mapView = b.dataset.mapView; try { localStorage.setItem('ufc_staff_mapview_v1', state.mapView); } catch (e) {} renderMapping(); toTop(); });
+    const pick = (sel, key, also) => { const el = $(sel); if (el) el.onchange = () => { state[key] = el.value; if (also) also(); renderMapping(); toTop(); }; };
+    pick('#map-client', 'mapClient', () => { state.mapProject = ''; });
+    pick('#map-project', 'mapProject');
+    pick('#map-person', 'mapPerson');
+    pick('#map-group', 'mapGroup');
+    const clr = $('#map-clear'); if (clr) clr.onclick = () => { Object.assign(state, { mapClient: '', mapProject: '', mapPerson: '', mapGroup: '', mapSearch: '', mapOnlyProblems: false }); renderMapping(); };
     const ckNames = ckRows.map(r => ({ name: r.name, client: ckClient[r.name.toLowerCase()] || '' }));
     $$('#p-mapping [data-attach]').forEach(inp => inp.onchange = () => {
       const v = inp.value.trim(); if (!v) return;
@@ -2012,7 +2058,7 @@
       try { S.setProjectMapping(hit.name, inp.dataset.attach, { add: true }); let moved = 0; if (S.legacyProjects().some(g => g.name.toLowerCase() === hit.name.toLowerCase())) moved = S.retargetLegacy(hit.name, S.projectRefToTarget(inp.dataset.attach)); state._gapsKey = null; const now = S.resolveClockify(hit.name); const shared = now && now.feeIds && now.feeIds.length > 1; toast(`“${hit.name}” now lands on ${S.describeKey(inp.dataset.attach).label}${shared ? ` — shared with ${now.feeIds.filter(id => 'fee:' + id !== inp.dataset.attach).map(id => S.describeKey('fee:' + id).label).join(', ')}; each month's hours go to whichever record is active then` : ''}${moved ? ` — and ${moved} planned row${moved === 1 ? '' : 's'} under that name moved too` : ''}.`); } catch (e) { toast(e.message || String(e)); }
       renderMapping(); renderCounts();
     });
-    $('#map-refresh').onclick = () => { state.clockifyNames = null; state.clockifyNamesError = null; renderMapping(); };
+    const refresh = $('#map-refresh'); if (refresh) refresh.onclick = () => { state.clockifyNames = null; state.clockifyNamesError = null; renderMapping(); };
     $$('#p-mapping [data-map-ck]').forEach(inp => inp.onchange = () => {
       const v = inp.value.trim(); if (!v) return;
       const target = mapTargetFor(v);
