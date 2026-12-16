@@ -3059,7 +3059,7 @@
         clearTimeout(t); pushing = true;
         const stamp = S.currentRev ? S.currentRev() : null;      // this write's local revision — marked pushed once Box has it
         t = setTimeout(async () => {
-          try { Box.emitSync && Box.emitSync('syncing', 'staff.json'); await Box.uploadStaff(db); S.markPushed && S.markPushed(stamp); Box.emitSync && Box.emitSync('synced', ''); setStoreNote('box'); toast('Saved — synced to Box ✓'); renderSyncState(); }
+          try { Box.emitSync && Box.emitSync('syncing', 'staff.json'); await Box.uploadStaff(db); S.markPushed && S.markPushed(stamp); Box.emitSync && Box.emitSync('synced', ''); setStoreNote('box'); toast('Saved — synced to Box ✓'); renderSyncState(); directoryAutoPublish(); }
           catch (e) { Box.emitSync && Box.emitSync('error', 'staff.json: ' + e.message); setStoreNote('error', e.message); renderSyncState(); }
           finally { pushing = false; }
         }, 1200);
@@ -3073,6 +3073,7 @@
       try { const c = S.applyCleanupSeeds ? S.applyCleanupSeeds() : []; if (c.length) { const r = c[0]; toast(`Allocations cleanup applied: ${r.merges} people merged, ${r.renames} project names folded, ${r.deletes} duplicate rows removed, ${r.ended} row ended.`, 'ok'); if (state.winStart) renderAll(); } } catch (e) { console.warn('cleanup seeds', e); }
       // The daily Clockify drop: a newer file than the last one taken is committed here, once, through the Import button's own code.
       takeClockifyDrop().catch(e => console.warn('clockify drop', e));
+      directoryAutoPublish({ ifOlderThanHours: 12 });   // fee statuses change on other pages: a day-old directory catches up here
       takeOrgDrop().catch(e => console.warn('org drop', e));
       // Live refresh: when the tab regains focus (and every 3 min) check the file's
       // etag; if a teammate saved, hydrate + re-render — mappings flow to everyone.
@@ -3154,6 +3155,89 @@
     catch (e) { state.jobStatus = { error: String(e.message || e) }; }
     finally { state.jobAsking = false; if (state.tab === 'sources') renderSources(); }
   }
+  /* ---------- ⑤ PPM Directory (directory-data.js) ----------
+     The Intranet's org chart and project view. Preview builds it in this
+     browser and opens it, writing nothing. Publish writes directory.json into
+     Intranet / PPM Directory. Only after that first Publish do staffing and
+     org-chart saves refresh it on their own (directoryAutoPublish). Admins
+     only: Data Sources is closed to the team view. */
+  const dirState = { pub: undefined, busy: '', report: null, error: '' };
+  const DIR_OV_KEY = 'ppm-dir-overrides';
+  const dirOverrides = () => { try { return JSON.parse(localStorage.getItem(DIR_OV_KEY) || '{}') || {}; } catch (e) { return {}; } };
+  function directoryAutoPublish(opts) {
+    const D = window.UFC_Directory; if (!D || viewMode === 'team') return;
+    try { if (!(STORE.isAdmin && STORE.isAdmin(STORE.getCurrentUser()))) return; } catch (e) { return; }
+    D.schedulePublish(opts);
+  }
+  function directoryCardHtml() {
+    const D = window.UFC_Directory;
+    if (!D) return '<h3>⑤ PPM Directory</h3><p class="vmini">directory-data.js is not loaded on this page.</p>';
+    const pub = dirState.pub, r = dirState.report;
+    const pd = pub && pub.data;
+    const status = pub === undefined ? 'Checking Intranet / PPM Directory…'
+      : pub === null ? `<span style="color:var(--sav-red)">Couldn't read Intranet / PPM Directory${dirState.error ? ': ' + esc(dirState.error) : ''}.</span>`
+      : pd ? `Published ${esc(agoTxt(pd.publishedAt))}${pd.publishedBy ? ' by <b>' + esc(pd.publishedBy) + '</b>' : ''} · <b>${pd.stats.people}</b> people, <b>${pd.stats.clients}</b> clients, <b>${pd.stats.projects}</b> awarded projects, <b>${(pd.photoReport || {}).matched || 0}</b> headshots. Staffing and org-chart saves refresh it on their own.${D.status.error ? ` <span style="color:var(--sav-red)">Last automatic refresh failed: ${esc(D.status.error)}</span>` : ''}`
+      : '<b>Not published.</b> Nothing is in Intranet / PPM Directory yet, and nothing is written until you press Publish.';
+    let rep = '';
+    if (r) {
+      const st = r.stats; const ov = dirOverrides();
+      const folders = (r.photoIndex.folders || []).filter(f => f.fileId);
+      const unusedSet = new Set(r.photoReport.unusedFolders);
+      const opts = (pid) => `<option value="">— pick a headshot —</option><option value="none"${ov[pid] === 'none' ? ' selected' : ''}>No photo (initials)</option>` + folders.filter(f => unusedSet.has(f.folderId) || ov[pid] === f.fileId).map(f => `<option value="${esc(f.fileId)}"${ov[pid] === f.fileId ? ' selected' : ''}>${esc(f.name)}</option>`).join('');
+      const byId = {}; r.people.forEach(p => { byId[p.id] = p; });
+      const missing = r.photoReport.unmatchedPeople.map(id => byId[id]).filter(Boolean);
+      rep = `<div class="note-txt" style="margin-top:10px">Last ${esc(r.mode)}: <b>${st.people}</b> people (${r.people.filter(p => p.offChart).length} staffed but not in BambooHR), <b>${st.clients}</b> clients, <b>${st.projects}</b> awarded projects with a team${st.awardedWithNoTeam ? `, ${st.awardedWithNoTeam} awarded with nobody staffed (left out)` : ''}. ${st.openRolesLeftOut ? st.openRolesLeftOut + ' open-role rows left out. ' : ''}Headshots: <b>${r.photoReport.matched}</b> matched from ${folders.length} folders, scanned ${esc(agoTxt(r.photoIndex.scannedAt))}.</div>
+        ${missing.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:700">${missing.length} ${missing.length === 1 ? 'person has' : 'people have'} no headshot matched</summary><p class="vmini">Pick their folder from Intranet / Visual Assets / Headshots, or leave them on initials. Picks are used by the next Preview or Publish, and kept in the published file after that.</p>
+          <table class="dt" style="max-width:640px">${missing.map(p => `<tr><td>${esc(p.name)}<div class="vmini">${esc(p.title || '')}</div></td><td><select class="dir-ov" data-pid="${esc(p.id)}">${opts(p.id)}</select></td></tr>`).join('')}</table></details>` : ''}`;
+    }
+    const busy = dirState.busy;
+    return `<h3>⑤ PPM Directory <span class="vmini">(Intranet)</span></h3>
+      <p>The read-only org chart and client / project view for everyone with the Box Intranet folder: <a href="PPM Directory.html" target="_blank" rel="noopener" style="font-weight:700">open the PPM Directory ↗</a>. Awarded work only; no open roles, no allocation %, no fees, rates or hours. Headshots come from Intranet / Visual Assets / Headshots.</p>
+      <div class="note-txt">${status}</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="btn btn-secondary" id="dir-preview"${busy ? ' disabled' : ''}>👁 Preview</button>
+        <button class="btn btn-primary" id="dir-publish"${busy || pub === null ? ' disabled' : ''}>Publish to Intranet</button>
+        <button class="btn btn-secondary" id="dir-rescan"${busy ? ' disabled' : ''} title="Re-list every folder in Intranet / Visual Assets / Headshots (otherwise weekly)">↻ Re-scan headshots</button>
+        ${busy ? `<span class="vmini" id="dir-busy">${esc(busy)}</span>` : ''}
+      </div>${rep}`;
+  }
+  function redrawDirectoryCard() { const el = $('#dir-card'); if (el) { el.innerHTML = directoryCardHtml(); wireDirectoryCard(); } }
+  async function refreshDirectoryStatus() {
+    const D = window.UFC_Directory; if (!D) return;
+    try { dirState.pub = await D.readPublished(); dirState.error = ''; }
+    catch (e) { dirState.pub = null; dirState.error = e.message || String(e); }
+    redrawDirectoryCard();
+  }
+  async function runDirectory(mode, rescan) {
+    const D = window.UFC_Directory; if (!D || dirState.busy) return;
+    const tab = mode === 'preview' ? window.open('about:blank', '_blank') : null;   // opened in the click, so no pop-up blocker
+    dirState.busy = rescan ? 'Scanning headshot folders…' : (mode === 'preview' ? 'Building the preview…' : 'Publishing…'); redrawDirectoryCard();
+    const onProgress = (n, of) => { const b = $('#dir-busy'); if (b) b.textContent = `Scanning headshot folders… ${n} / ${of}`; };
+    try {
+      let snap;
+      if (mode === 'publish') snap = await D.publish({ rescan, overrides: dirOverrides(), onProgress });
+      else snap = (await D.prepare({ rescan, overrides: dirOverrides(), onProgress, allowNoFolder: true })).snap;
+      try { localStorage.setItem('ppm-dir-preview', JSON.stringify(snap)); } catch (e) {}
+      dirState.report = Object.assign({ mode: mode === 'publish' ? 'publish' : 'preview' }, snap);
+      if (mode === 'publish') { try { localStorage.setItem(DIR_OV_KEY, '{}'); } catch (e) {} toast('PPM Directory published to Intranet ✓'); }
+      if (tab) tab.location.href = 'PPM Directory.html?preview=1';
+    } catch (e) {
+      if (tab) tab.close();
+      toast((mode === 'publish' ? 'Publish failed — ' : 'Preview failed — ') + (e.message || e));
+    } finally { dirState.busy = ''; await refreshDirectoryStatus(); }
+  }
+  function wireDirectoryCard() {
+    if (dirState.pub === undefined && !dirState._asked) { dirState._asked = true; refreshDirectoryStatus(); }
+    const pv = $('#dir-preview'); if (pv) pv.onclick = () => runDirectory('preview', false);
+    const rs = $('#dir-rescan'); if (rs) rs.onclick = () => runDirectory('preview', true);
+    const pb = $('#dir-publish'); if (pb) pb.onclick = () => {
+      const first = !(dirState.pub && dirState.pub.data);
+      if (!confirm(first ? 'Publish the PPM Directory to the Intranet?\n\nEveryone who can open the Box Intranet folder will see the org chart, clients, awarded projects and who is on them, with headshots. After this, staffing and org-chart saves keep it up to date on their own.' : 'Publish the PPM Directory again now?')) return;
+      runDirectory('publish', false);
+    };
+    $$('#dir-card .dir-ov').forEach(sel => sel.onchange = () => { const ov = dirOverrides(); if (sel.value) ov[sel.dataset.pid] = sel.value; else delete ov[sel.dataset.pid]; try { localStorage.setItem(DIR_OV_KEY, JSON.stringify(ov)); } catch (e) {} toast('Kept — Preview or Publish to use it.'); });
+  }
+
   function renderSources() {
     askJobStatus();
     const meta = S.readDb().meta || {};
@@ -3242,7 +3326,9 @@
         ${(o.unresolved || []).length ? `<div class="vmini" style="padding:8px 0 0;color:var(--sav-red)">"Reports to" names in BambooHR that match nobody in the report, so those people have no manager here: ${o.unresolved.slice(0, 12).map(esc).join(', ')}${o.unresolved.length > 12 ? ' and ' + (o.unresolved.length - 12) + ' more' : ''}.</div>` : ''}${o.pulledAt ? `<div class="vmini" style="padding:8px 0 0">Largest teams: ${mgrs.map(x => `<b>${esc(x.name)}</b> ${x.reports}`).join(' · ') || '—'}${m.rosterUnmatched.length ? `<br>On the roster, not in the org chart: ${m.rosterUnmatched.slice(0, 12).map(p => esc(p.name)).join(', ')}${m.rosterUnmatched.length > 12 ? ' and ' + (m.rosterUnmatched.length - 12) + ' more' : ''} — a typed email on the roster (Clockify Reporting → nudges) is how a name is matched when the names differ.` : ''}</div>` : ''}
         <div id="org-editor">${orgEditorHtml()}</div>
       </div>`; }
+    html += `<div class="import-card" id="dir-card">${directoryCardHtml()}</div>`;
     $('#p-sources').innerHTML = html;
+    wireDirectoryCard();
     { const b = $('#org-pull'); if (b) b.onclick = () => pullOrgNow(b); }
     wireOrgEditor();
     wireImport();

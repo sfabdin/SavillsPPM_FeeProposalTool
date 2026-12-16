@@ -62,6 +62,7 @@
 <script src="universal-fee-calc/confirmed-book.js"></script>
 <script src="universal-fee-calc/projections-xlsx.js"></script>
 <script src="universal-fee-calc/staff.js"></script>
+<script src="universal-fee-calc/directory-data.js"></script>
 <script src="universal-fee-calc/intake.js"></script>
 <script src="universal-fee-calc/box-adapter.js"></script>
 <script src="universal-fee-calc/vendor-lazy.js"></script>
@@ -4404,6 +4405,150 @@
         window.fetch = realFetch; Box.config.testMode = false;
         try { sessionStorage.removeItem('ufc_box_devtoken'); } catch (e) {}
       }
+    });
+  })();
+
+  /* ---- PPM Directory (directory-data.js) — Sarah, 2026-12-16: awarded work
+     only, open roles hidden, no allocation %, nothing with money in it. ---- */
+  (function () {
+    const D = window.UFC_Directory;
+    if (!D) { test('PPM Directory', 'directory-data.js loaded', () => 'not loaded'); return; }
+    const NOW = new Date('2026-12-16T12:00:00Z');
+    const fee = (id, name, client, status, extra) => Object.assign({ id, project: { name, client, status, location: 'New York', lead: 'Pat Lead', projectNumber: 'P-' + id }, financials: { net: 999999, gross: 1000000 }, roles: [{ rate: 250 }] }, extra || {});
+    const fixture = () => ({
+      now: NOW,
+      org: { pulledAt: '2026-12-15T10:00:00Z', people: {
+        'boss@savills.us': { name: 'Bea Boss', title: 'Managing Director', department: 'PPM', location: 'New York', supervisorEmail: '' },
+        'ann@savills.us':  { name: 'Ann Able', title: 'Senior PM', department: 'PPM', location: 'New York', supervisorEmail: 'boss@savills.us' },
+        'bob@savills.us':  { name: 'Bob Baker', title: 'APM', department: 'PPM', location: 'Chicago', supervisorEmail: 'ann@savills.us' },
+      } },
+      roster: [
+        { id: 'r_ann', name: 'Ann Able', title: 'Senior PM', active: true },
+        { id: 'r_bob', name: 'Bob Baker', title: 'APM', active: true },
+        { id: 'r_open', name: 'OPEN ROLE - APM', active: true },
+        { id: 'r_tbd', name: 'TBD - Cost Manager', active: true },
+        { id: 'r_pool', name: 'Pooled Support', isPool: true, active: true },
+        { id: 'r_left', name: 'Lou Left', title: 'PM', active: true, leftYm: '2026-10' },
+        { id: 'r_con', name: 'Cal Contractor', title: 'Consultant', active: true },
+      ],
+      orgMatch: { byOrgEmail: { 'ann@savills.us': 'r_ann', 'bob@savills.us': 'r_bob' }, byPerson: { r_ann: 'ann@savills.us', r_bob: 'bob@savills.us' } },
+      projects: [
+        fee('f_won', 'Tower Move', 'Acme', 'won'),
+        fee('f_act', 'Campus Fit-out', 'Acme', 'active'),
+        fee('f_co', 'Tower Move CO1', 'Acme', 'active', { changeOrder: { parentId: 'f_won' } }),
+        fee('f_sub', 'Secret Pursuit', 'Globex', 'submitted'),
+        fee('f_lost', 'Lost One', 'Initech', 'lost'),
+        fee('f_closed', 'Done Deal', 'Umbrella', 'closed'),
+        fee('f_empty', 'Nobody Yet', 'Hooli', 'won'),
+        fee('f_del', 'Deleted', 'Acme', 'active', { _deleted: true }),
+      ],
+      allocations: [
+        { personId: 'r_ann', feeId: 'f_won', start: '2026-01', end: '', pct: 50, contractRole: 'Project Manager', status: 'Active' },
+        { personId: 'r_bob', feeId: 'f_co', start: '2026-11', end: '2027-03', pct: 100, contractRole: 'APM' },
+        { personId: 'r_bob', feeId: 'f_act', start: '2027-02', end: '2027-06', pct: 40 },
+        { personId: 'r_ann', feeId: 'f_act', start: '2025-01', end: '2026-06', pct: 20 },        // over: left out
+        { personId: 'r_open', feeId: 'f_won', start: '2026-01', end: '', pct: 100 },
+        { personId: 'r_tbd', feeId: 'f_act', start: '2026-01', end: '', pct: 100 },
+        { personId: 'r_pool', feeId: 'f_act', start: '2026-01', end: '', pct: 100 },
+        { personId: 'r_left', feeId: 'f_won', start: '2026-01', end: '', pct: 100 },
+        { personId: 'r_con', feeId: 'f_act', start: '2026-06', end: '', pct: 30, projectRole: 'Scheduler' },
+        { personId: 'r_ann', feeId: 'f_sub', start: '2026-01', end: '', pct: 10, status: 'Pursuit' },
+        { personId: 'r_ann', feeId: 'f_lost', start: '2026-01', end: '', pct: 10 },
+        { personId: 'r_ann', feeId: 'f_closed', start: '2026-01', end: '', pct: 10 },
+        { personId: 'r_ann', feeId: 'f_del', start: '2026-01', end: '', pct: 10 },
+      ],
+      isPlaceholder: (p) => window.UFC_Staff.isPlaceholderPerson(p),
+      leaderName: (v) => v,
+    });
+    const byName = (snap, n) => snap.people.find(p => p.name === n);
+    const proj = (snap, n) => snap.projects.find(j => j.name === n);
+
+    test('PPM Directory', 'awarded work only: won and active in; pursuits, lost, closed, deleted and change orders are not their own project', () => {
+      const s = D.build(fixture());
+      const names = s.projects.map(j => j.name).sort().join(',');
+      eq(names, 'Campus Fit-out,Tower Move', 'projects');
+      eq(s.clients.map(c => c.name).join(','), 'Acme', 'clients (only clients with awarded, staffed work)');
+      eq(s.stats.awardedWithNoTeam, 1, 'an awarded project with nobody staffed is counted, not shown');
+    });
+    test('PPM Directory', 'a change order\'s people show on the parent project', () => {
+      const s = D.build(fixture());
+      const bob = byName(s, 'Bob Baker');
+      if (!proj(s, 'Tower Move').team.some(t => t.personId === bob.id)) fail('Bob (staffed on the change order) is not on Tower Move');
+    });
+    test('PPM Directory', 'open roles, TBD and pooled rows are not people', () => {
+      const s = D.build(fixture());
+      const txt = JSON.stringify(s);
+      ['OPEN ROLE', 'TBD', 'Pooled'].forEach(w => { if (txt.includes(w)) fail(w + ' reached the snapshot'); });
+      eq(s.stats.openRolesLeftOut, 3, 'open-role rows counted as left out');
+    });
+    test('PPM Directory', 'people who left, and allocations already over, are left out', () => {
+      const s = D.build(fixture());
+      if (byName(s, 'Lou Left')) fail('Lou left in October and is still listed');
+      const ann = byName(s, 'Ann Able');
+      if (proj(s, 'Campus Fit-out').team.some(t => t.personId === ann.id)) fail('Ann\'s Campus allocation ended in June and is still listed');
+    });
+    test('PPM Directory', 'nothing with money, an allocation % or an email in it', () => {
+      const s = D.build(fixture());
+      const txt = JSON.stringify(s);
+      if (/@savills/.test(txt)) fail('an email address is in the snapshot');
+      if (/999999|1000000|"rate"|"pct"|"net"|"gross"|financials|hours/i.test(txt)) fail('a money / % / hours field is in the snapshot');
+      const ALLOWED = { person: ['id', 'name', 'title', 'department', 'location', 'managerId', 'photo', 'offChart'], project: ['id', 'name', 'client', 'location', 'lead', 'status', 'team'], team: ['personId', 'role', 'start', 'end', 'upcoming'] };
+      s.people.forEach(p => Object.keys(p).forEach(k => { if (!ALLOWED.person.includes(k)) fail('person field ' + k); }));
+      s.projects.forEach(j => { Object.keys(j).forEach(k => { if (!ALLOWED.project.includes(k)) fail('project field ' + k); }); j.team.forEach(t => Object.keys(t).forEach(k => { if (!ALLOWED.team.includes(k)) fail('team field ' + k); })); });
+    });
+    test('PPM Directory', 'reporting lines from BambooHR; someone staffed but not in BambooHR is listed off the chart', () => {
+      const s = D.build(fixture());
+      eq(byName(s, 'Bob Baker').managerId, byName(s, 'Ann Able').id, 'Bob reports to Ann');
+      eq(byName(s, 'Ann Able').managerId, byName(s, 'Bea Boss').id, 'Ann reports to Bea');
+      const cal = byName(s, 'Cal Contractor');
+      if (!cal || !cal.offChart) fail('Cal (roster only) should be listed, marked off the chart');
+      const t = proj(s, 'Campus Fit-out').team.find(x => x.personId === cal.id);
+      eq(t && t.role, 'Scheduler', 'role on the project');
+    });
+    test('PPM Directory', 'roles and dates: role from the contract, upcoming work flagged', () => {
+      const s = D.build(fixture());
+      const bob = byName(s, 'Bob Baker');
+      const t = proj(s, 'Campus Fit-out').team.find(x => x.personId === bob.id);
+      if (!t || !t.upcoming) fail('Bob starts on Campus in Feb 2027: should be flagged upcoming');
+      const ann = proj(s, 'Tower Move').team.find(x => x.personId === byName(s, 'Ann Able').id);
+      eq(ann.role, 'Project Manager', 'Ann\'s role'); eq(ann.end, '', 'open-ended');
+    });
+    test('PPM Directory', 'headshots: exact, nickname, multi-word surname; a tie is left on initials', () => {
+      const people = [
+        { id: 'a', name: 'Allison Herschaft' }, { id: 'b', name: 'Peggy Shum McElwee' }, { id: 'c', name: 'Isabel Vollbrecht' },
+        { id: 'd', name: 'Emily Sobel' }, { id: 'e', name: 'Eric Glatt' }, { id: 'f', name: 'Emma Glatt' }, { id: 'g', name: 'Sarah Abdin', legalName: 'Sarah Alim' },
+      ];
+      const folders = [
+        { folderId: '1', name: 'Herschaft, Alli', fileId: 'F1' }, { folderId: '2', name: 'Shum McElwee, Peggy', fileId: 'F2' },
+        { folderId: '3', name: 'Vollbrecht, Izzy', fileId: 'F3' }, { folderId: '4', name: 'Sobel, Emily', fileId: 'F4' },
+        { folderId: '5', name: 'Glatt, Emily', fileId: 'F5' }, { folderId: '6', name: 'Alim, Sarah', fileId: 'F6' }, { folderId: '7', name: 'Nobody, Here', fileId: '' },
+      ];
+      const m = D.matchPhotos(people, folders, {});
+      eq(m.byPerson.a, 'F1', 'Alli = Allison'); eq(m.byPerson.b, 'F2', 'two-word surname'); eq(m.byPerson.c, 'F3', 'Izzy = Isabel');
+      eq(m.byPerson.d, 'F4', 'exact'); eq(m.byPerson.g, 'F6', 'by legal name');
+      if (m.byPerson.e || m.byPerson.f) fail('"Glatt, Emily" fits two people by initial and was guessed');
+      const m2 = D.matchPhotos(people, folders, { e: 'F5', d: 'none' });
+      eq(m2.byPerson.e, 'F5', 'a hand pick wins'); if (m2.byPerson.d) fail('"none" should leave initials');
+      if (m2.unmatchedPeople.includes('d')) fail('"none" is a decision, not a gap');
+    });
+    test('PPM Directory', 'the headshot picked from a folder: OUTLOOK, then WEB, never a subfolder', () => {
+      eq(D.pickHeadshot([{ type: 'folder', name: '_Archive', id: 'x' }, { type: 'file', name: 'HEADSHOT_A_PRINT.jpg', id: 'p' }, { type: 'file', name: 'HEADSHOT_A_OUTLOOK.jpg', id: 'o' }, { type: 'file', name: 'HEADSHOT_A_WEB.jpg', id: 'w' }]).id, 'o', 'OUTLOOK first');
+      eq(D.pickHeadshot([{ type: 'file', name: 'HEADSHOT_A_PRINT.jpg', id: 'p' }, { type: 'file', name: 'HEADSHOT_A_WEB.jpg', id: 'w' }]).id, 'w', 'then WEB');
+      eq(D.pickHeadshot([{ type: 'file', name: 'bio.docx', id: 'b' }]), null, 'no picture → none');
+    });
+    testAsync('PPM Directory', 'automatic refresh never writes the first copy: no file, no publish', async () => {
+      const realRead = D.readPublished, realPublish = D.publish; let published = 0;
+      // schedulePublish calls the module's own functions, so watch Box traffic instead
+      const realFetch = window.fetch; const calls = [];
+      window.fetch = async (u, o) => { calls.push([String(u), (o && o.method) || 'GET']); return new Response(JSON.stringify({ entries: [], total_count: 0 }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+      const B = window.UFC_Box; const realTok = B && B.getAccessToken; if (B) B.getAccessToken = async () => 'test-token';
+      try {
+        D.schedulePublish({ now: true });
+        await new Promise(r => setTimeout(r, 60));
+        if (calls.some(c => c[1] === 'POST')) fail('something was written to Box: ' + JSON.stringify(calls));
+        if (!calls.some(c => /folders\/448006119691\/items/.test(c[0]))) fail('it did not look in Intranet / PPM Directory: ' + JSON.stringify(calls));
+      } finally { window.fetch = realFetch; if (B) B.getAccessToken = realTok; D.readPublished = realRead; D.publish = realPublish; }
+      return published === 0;
     });
   })();
 
