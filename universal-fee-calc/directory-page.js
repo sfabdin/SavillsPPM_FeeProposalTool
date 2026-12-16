@@ -24,6 +24,7 @@
   const ymTxt = (ym) => { const m = /^(\d{4})-(\d{2})$/.exec(ym || ''); return m ? MON[+m[2] - 1] + ' ' + m[1] : ''; };
   const when = (iso) => { try { return new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
 
+  const PHONE = () => !!(window.matchMedia && window.matchMedia('(max-width: 820px)').matches);
   let DATA = null;            // the snapshot
   const IDX = { people: {}, projects: {}, clients: {}, reports: {}, projectsOf: {}, clientOfProject: {} };
   const state = { tab: 'org', focus: null, client: null, project: null };
@@ -66,7 +67,7 @@
     const st = snap.stats || {};
     meta.innerHTML = `${PREVIEW ? '<b>Preview</b> built ' + esc(when(snap.builtAt)) : 'Updated ' + esc(when(snap.publishedAt || snap.builtAt))} · ${st.people || 0} people · ${st.clients || 0} clients · ${st.projects || 0} awarded projects`;
     root.innerHTML = `${PREVIEW ? `<div class="preview-bar"><span><b>Preview — not published.</b> This is what the Intranet will see, built from your copy of the staffing and project books. Nothing has been written to Box.</span></div>` : ''}
-      <div class="dir-search"><input id="dir-q" type="search" autocomplete="off" placeholder="Search a person, project or client…" aria-label="Search a person, project or client"><div class="sr-pop" id="dir-pop" hidden></div></div>
+      <div class="dir-search"><input id="dir-q" type="search" autocomplete="off" placeholder="Search people, projects, clients" aria-label="Search a person, project or client"><div class="sr-pop" id="dir-pop" hidden></div></div>
       <nav class="dir-tabs" role="tablist">
         <button data-tab="org" role="tab">Org chart</button>
         <button data-tab="clients" role="tab">Clients &amp; projects</button>
@@ -198,7 +199,12 @@
       if (el.classList.contains('pc')) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(el); } });
     });
     v.querySelectorAll('[data-top]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); const r = roots(); go({ tab: 'org', focus: r.length === 1 ? r[0].id : null }); if (r.length !== 1) { state.focus = null; render(); } }));
-    v.querySelectorAll('[data-client]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); go({ tab: 'clients', client: el.dataset.client, project: el.dataset.project || null }); if (!el.dataset.project) window.scrollTo({ top: 0 }); }));
+    v.querySelectorAll('[data-client]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); go({ tab: 'clients', client: el.dataset.client, project: el.dataset.project || null });
+      if (el.dataset.project) return;
+      // on a phone the client list sits above the projects: jump to the client picked, not the page top
+      const h = PHONE() && el.closest('.clist') && document.querySelector('.chead');
+      if (h) h.scrollIntoView({ block: 'start' }); else window.scrollTo({ top: 0 });
+    }));
     const cf = v.querySelector('#c-filter');
     if (cf) cf.oninput = () => { const q = cf.value.trim().toLowerCase(); v.querySelectorAll('.ci').forEach(el => { el.style.display = !q || el.dataset.cname.includes(q) ? '' : 'none'; }); };
   }
