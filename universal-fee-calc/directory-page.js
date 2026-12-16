@@ -3,11 +3,10 @@
    ------------------------------------------------------------
    Read-only. Reads directory.json from Intranet / PPM Directory with the
    viewer's own Box sign-in (see directory-data.js for what is in it and
-   why), and draws three views of it:
+   why), and draws two views of it:
      • Org chart            — anyone in focus: who they report to, their
                               reports, and the projects they are on.
      • Clients & projects   — a client → its awarded projects → the team.
-     • Everyone             — every person, filterable by office and team.
    One search box finds a person, a project or a client.
 
    ?preview=1 draws the copy that Data Sources built in this browser
@@ -27,7 +26,7 @@
 
   let DATA = null;            // the snapshot
   const IDX = { people: {}, projects: {}, clients: {}, reports: {}, projectsOf: {}, clientOfProject: {} };
-  const state = { tab: 'org', focus: null, client: null, project: null, office: '', dept: '' };
+  const state = { tab: 'org', focus: null, client: null, project: null };
 
   // ---------- entry ----------
   async function start() {
@@ -69,7 +68,6 @@
       <nav class="dir-tabs" role="tablist">
         <button data-tab="org" role="tab">Org chart</button>
         <button data-tab="clients" role="tab">Clients &amp; projects</button>
-        <button data-tab="all" role="tab">Everyone</button>
       </nav>
       <section id="dir-view"></section>`;
     root.querySelectorAll('.dir-tabs button').forEach(b => b.onclick = () => go({ tab: b.dataset.tab }));
@@ -88,7 +86,7 @@
   }
   function fromHash() {
     const parts = location.hash.replace(/^#/, '').split('/');
-    const tab = ['org', 'clients', 'all'].includes(parts[0]) ? parts[0] : 'org';
+    const tab = ['org', 'clients'].includes(parts[0]) ? parts[0] : 'org';
     state.tab = tab;
     if (tab === 'org') state.focus = IDX.people[parts[1]] ? parts[1] : null;
     if (tab === 'clients') { state.client = IDX.clients[parts[1]] ? parts[1] : null; state.project = IDX.projects[parts[2]] ? parts[2] : null; }
@@ -98,8 +96,7 @@
     root.querySelectorAll('.dir-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab));
     const v = document.getElementById('dir-view');
     if (state.tab === 'org') v.innerHTML = orgHtml();
-    else if (state.tab === 'clients') v.innerHTML = clientsHtml();
-    else v.innerHTML = allHtml();
+    else v.innerHTML = clientsHtml();
     wireView(v);
     loadPhotos(v);
     if (state.tab === 'clients' && state.project) { const el = v.querySelector('[data-proj="' + state.project + '"]'); if (el) el.scrollIntoView({ block: 'center' }); }
@@ -177,25 +174,12 @@
       </div></div>`;
   }
 
-  // ---------- everyone ----------
-  function allHtml() {
-    const all = Object.values(IDX.people);
-    const offices = [...new Set(all.map(p => p.location).filter(Boolean))].sort();
-    const depts = [...new Set(all.map(p => p.department).filter(Boolean))].sort();
-    const list = all.filter(p => (!state.office || p.location === state.office) && (!state.dept || p.department === state.dept));
-    const opt = (v, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(v)}</option>`;
-    return `<div class="ev-bar">${offices.length ? `<select id="f-office" aria-label="Office"><option value="">All offices</option>${offices.map(o => opt(o, state.office)).join('')}</select>` : ''}${depts.length ? `<select id="f-dept" aria-label="Department"><option value="">All departments</option>${depts.map(o => opt(o, state.dept)).join('')}</select>` : ''}<span class="n">${list.length} ${list.length === 1 ? 'person' : 'people'}</span></div>
-      <div class="grid">${list.map(p => personCard(p.id, { badge: (IDX.projectsOf[p.id] || []).length ? (IDX.projectsOf[p.id].length + ' project' + (IDX.projectsOf[p.id].length === 1 ? '' : 's')) : '' })).join('')}</div>`;
-  }
-
   function wireView(v) {
     v.querySelectorAll('[data-person]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); go({ tab: 'org', focus: el.dataset.person }); window.scrollTo({ top: 0 }); }));
     v.querySelectorAll('[data-top]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); const r = roots(); go({ tab: 'org', focus: r.length === 1 ? r[0].id : null }); if (r.length !== 1) { state.focus = null; render(); } }));
     v.querySelectorAll('[data-client]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); go({ tab: 'clients', client: el.dataset.client, project: el.dataset.project || null }); if (!el.dataset.project) window.scrollTo({ top: 0 }); }));
     const cf = v.querySelector('#c-filter');
     if (cf) cf.oninput = () => { const q = cf.value.trim().toLowerCase(); v.querySelectorAll('.ci').forEach(el => { el.style.display = !q || el.dataset.cname.includes(q) ? '' : 'none'; }); };
-    const fo = v.querySelector('#f-office'); if (fo) fo.onchange = () => { state.office = fo.value; render(); };
-    const fd = v.querySelector('#f-dept'); if (fd) fd.onchange = () => { state.dept = fd.value; render(); };
   }
 
   // ---------- search: a person, a project or a client ----------
