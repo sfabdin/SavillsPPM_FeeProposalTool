@@ -15,8 +15,11 @@
                   pursuit, never a closed or lost one), with the people staffed
                   on it from Staffing allocations. A change order's people
                   roll up to its parent project.
+     • contact  — each person's work email, so a card can open an email to them
+                  (the roster's typed or Clockify address, else the firm's pattern).
      • never    — open roles / TBD / pooled rows (they are not people),
                   allocation %, and anything with a dollar or an hour in it.
+   (The first cut carried no emails; Sarah asked for an email link on each card.)
    The snapshot is built from an ALLOW-LIST below: a field added to a fee
    record or an allocation later cannot reach the Intranet by accident.
 
@@ -79,6 +82,8 @@
     const match = o.orgMatch || { byOrgEmail: {}, byPerson: {} };
     const isPh = o.isPlaceholder || (() => false);
     const leaderName = o.leaderName || ((v) => str(v));
+    const emailFor = o.emailFor || ((rp) => (rp && /@/.test(rp.email || '') ? rp.email : ''));
+    const mail = (v) => { const e = str(v).toLowerCase(); return /^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/.test(e) ? e : ''; };
     const nowYm = ymNow(o.now);
     const rosterById = {}; roster.forEach(p => { if (p && p.id) rosterById[p.id] = p; });
 
@@ -88,7 +93,8 @@
       const op = orgPeople[k]; if (!op || !str(op.name)) return;
       if (isPh({ name: op.name })) return;
       const id = hid('p', k); idForOrg[k] = id;
-      people[id] = { id, name: str(op.name), title: str(op.title), department: str(op.department), location: str(op.location), managerId: '', _key: k, _sup: str(op.supervisorEmail).toLowerCase(), _legal: str(op.legalName) };
+      const rp = rosterById[(match.byOrgEmail || {})[k]];
+      people[id] = { id, name: str(op.name), title: str(op.title), department: str(op.department), location: str(op.location), managerId: '', email: mail(/@/.test(k) ? k : (op.email && /@/.test(op.email) ? op.email : emailFor(rp))), _key: k, _sup: str(op.supervisorEmail).toLowerCase(), _legal: str(op.legalName) };
     });
     Object.values(people).forEach(p => { if (p._sup && idForOrg[p._sup] && idForOrg[p._sup] !== p.id) p.managerId = idForOrg[p._sup]; });
 
@@ -119,7 +125,7 @@
       let pid = orgKey && idForOrg[orgKey];
       if (!pid) {
         pid = hid('r', a.personId);
-        if (!people[pid]) people[pid] = { id: pid, name: str(rp.name) || 'Unnamed', title: str(rp.title), department: '', location: '', managerId: '', offChart: true, _key: 'roster:' + a.personId };
+        if (!people[pid]) people[pid] = { id: pid, name: str(rp.name) || 'Unnamed', title: str(rp.title), department: '', location: '', managerId: '', email: mail(emailFor(rp)), offChart: true, _key: 'roster:' + a.personId };
       }
       const role = str(a.contractRole || a.projectRole || a.role);
       const t = proj.team[pid] || (proj.team[pid] = { personId: pid, roles: [], start: '', end: '', open: false });
@@ -142,7 +148,7 @@
 
     const photos = (o.photos && o.photos.byPerson) || {};
     const outPeople = Object.values(people).map(p => {
-      const out = { id: p.id, name: p.name, title: p.title, department: p.department, location: p.location, managerId: p.managerId, photo: str(photos[p.id]) };
+      const out = { id: p.id, name: p.name, title: p.title, department: p.department, location: p.location, managerId: p.managerId, email: p.email || '', photo: str(photos[p.id]) };
       if (p.offChart) out.offChart = true;
       return out;
     }).sort((a, b) => a.name.localeCompare(b.name));
@@ -279,6 +285,7 @@
       org, roster: S.listPeople(), orgMatch: S.orgMatch(), allocations: S.listAllocations(),
       projects: ST.listProjects(), isPlaceholder: S.isPlaceholderPerson,
       leaderName: (v) => (ST.leaderDisplay ? ST.leaderDisplay(v) : v),
+      emailFor: (rp) => (rp && S.personEmail ? S.personEmail(rp).email : ''),
     };
   }
   /** Build the full snapshot (with photos), from this browser's data plus what is already published. */

@@ -49,6 +49,13 @@
   .pc .xx { font-size: 11px; color: #79828C; margin-top: 3px; }
   .pc .role { display: inline-block; font-size: 10.5px; color: var(--sav-teal); font-weight: 700; margin-top: 3px; }
   .pc .badge { margin-left: auto; font-size: 11px; color: #79828C; white-space: nowrap; }
+  .pc:focus-visible { outline: 2px solid var(--sav-teal); outline-offset: 1px; }
+  .pc-side { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .pc-side .badge { margin-left: 0; }
+  a.ct { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--sav-teal); text-decoration: none; border: 1px solid rgba(35,130,145,0.45); padding: 4px 9px; background: #fff; }
+  a.ct:hover { background: var(--sav-teal); color: #fff; }
+  a.ct.sm { padding: 3px 7px; font-size: 13px; }
+  .ct-row { display: inline-flex; align-items: center; gap: 8px; margin: 4px 0; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
 
   /* org chart */

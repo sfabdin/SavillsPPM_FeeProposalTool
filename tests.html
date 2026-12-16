@@ -4487,12 +4487,20 @@
       const ann = byName(s, 'Ann Able');
       if (proj(s, 'Campus Fit-out').team.some(t => t.personId === ann.id)) fail('Ann\'s Campus allocation ended in June and is still listed');
     });
-    test('PPM Directory', 'nothing with money, an allocation % or an email in it', () => {
+    test('PPM Directory', 'each person\'s work email (for the card\'s Email link): the org address, else the roster\'s', () => {
+      const f = fixture(); f.emailFor = (rp) => (rp && rp.id === 'r_con' ? 'ccontractor@savills.us' : '');
+      const s = D.build(f);
+      eq(byName(s, 'Ann Able').email, 'ann@savills.us', 'org address'); eq(byName(s, 'Cal Contractor').email, 'ccontractor@savills.us', 'roster address for someone off the chart');
+      const bad = D.build(Object.assign(fixture(), { emailFor: () => 'not an email"><script>' }));
+      eq(byName(bad, 'Cal Contractor').email, '', 'a malformed address is dropped');
+    });
+    test('PPM Directory', 'nothing with money or an allocation %, and an email only in its own field', () => {
       const s = D.build(fixture());
       const txt = JSON.stringify(s);
-      if (/@savills/.test(txt)) fail('an email address is in the snapshot');
+      s.people.forEach(p => { const rest = JSON.stringify(Object.assign({}, p, { email: '' })); if (/@/.test(rest)) fail('an address outside the email field: ' + p.name); });
+      s.projects.forEach(j => { if (/@/.test(JSON.stringify(j))) fail('an email address on a project'); });
       if (/999999|1000000|"rate"|"pct"|"net"|"gross"|financials|hours/i.test(txt)) fail('a money / % / hours field is in the snapshot');
-      const ALLOWED = { person: ['id', 'name', 'title', 'department', 'location', 'managerId', 'photo', 'offChart'], project: ['id', 'name', 'client', 'location', 'lead', 'status', 'team'], team: ['personId', 'role', 'start', 'end', 'upcoming'] };
+      const ALLOWED = { person: ['id', 'name', 'title', 'department', 'location', 'managerId', 'email', 'photo', 'offChart'], project: ['id', 'name', 'client', 'location', 'lead', 'status', 'team'], team: ['personId', 'role', 'start', 'end', 'upcoming'] };
       s.people.forEach(p => Object.keys(p).forEach(k => { if (!ALLOWED.person.includes(k)) fail('person field ' + k); }));
       s.projects.forEach(j => { Object.keys(j).forEach(k => { if (!ALLOWED.project.includes(k)) fail('project field ' + k); }); j.team.forEach(t => Object.keys(t).forEach(k => { if (!ALLOWED.team.includes(k)) fail('team field ' + k); })); });
     });

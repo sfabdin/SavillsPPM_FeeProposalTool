@@ -113,7 +113,12 @@
     const p = IDX.people[pid]; if (!p) return '';
     const x = extra || {};
     const sub = [p.department, p.location].filter(Boolean).join(' · ');
-    return `<button class="pc" data-person="${esc(p.id)}" type="button">${avatar(p, 'm')}<span style="min-width:0"><div class="nm">${esc(p.name)}</div>${p.title ? `<div class="tt">${esc(p.title)}</div>` : ''}${x.role ? `<div class="role">${esc(x.role)}</div>` : ''}${x.when ? `<div class="xx">${esc(x.when)}</div>` : (!x.role && sub ? `<div class="xx">${esc(sub)}</div>` : '')}</span>${x.badge ? `<span class="badge">${esc(x.badge)}</span>` : ''}</button>`;
+    return `<div class="pc" data-person="${esc(p.id)}" role="button" tabindex="0">${avatar(p, 'm')}<span style="min-width:0;flex:1"><div class="nm">${esc(p.name)}</div>${p.title ? `<div class="tt">${esc(p.title)}</div>` : ''}${x.role ? `<div class="role">${esc(x.role)}</div>` : ''}${x.when ? `<div class="xx">${esc(x.when)}</div>` : (!x.role && sub ? `<div class="xx">${esc(sub)}</div>` : '')}</span><span class="pc-side">${x.badge ? `<span class="badge">${esc(x.badge)}</span>` : ''}${contact(p, true)}</span></div>`;
+  }
+  /* Email (and, once we know how the firm chats, Slack/Teams) — links only, nothing is sent from here. */
+  function contact(p, small) {
+    if (!p.email) return '';
+    return `<a class="ct${small ? ' sm' : ''}" href="mailto:${esc(p.email)}" title="Email ${esc(p.name)} (${esc(p.email)})" aria-label="Email ${esc(p.name)}">✉${small ? '' : ' Email'}</a>`;
   }
   function teamWhen(t) {
     if (t.upcoming) return 'Starts ' + ymTxt(t.start);
@@ -143,6 +148,7 @@
       <div class="focus">${avatar(p, 'l')}<div>
         <h2>${esc(p.name)}</h2>${p.title ? `<div class="ft">${esc(p.title)}</div>` : ''}
         <div class="fm">${[p.department, p.location].filter(Boolean).map(esc).join(' · ')}${p.offChart ? '<br>Not on the BambooHR org chart.' : ''}
+          ${p.email ? `<br><span class="ct-row">${contact(p, false)} <span class="c">${esc(p.email)}</span></span>` : ''}
           ${mgr ? `<br>Reports to <a data-person="${esc(mgr.id)}">${esc(mgr.name)}</a>` : ''}${reps.length ? `<br>${reps.length} direct report${reps.length === 1 ? '' : 's'}` : ''}</div>
         <p class="sec-h" style="margin-top:16px">Projects</p>
         ${projs.length ? `<ul class="plist">${projs.map(j => { const t = j.team.find(x => x.personId === p.id) || {}; return `<li><a data-client="${esc(IDX.clientOfProject[j.id])}" data-project="${esc(j.id)}">${esc(j.name)}</a> <span class="c">· <a data-client="${esc(IDX.clientOfProject[j.id])}" style="font-weight:400;color:#79828C">${esc(j.client)}</a>${t.role ? ' · ' + esc(t.role) : ''}${teamWhen(t) ? ' · ' + esc(teamWhen(t)) : ''}</span></li>`; }).join('')}</ul>` : '<div class="fm" style="margin-top:0">Not staffed on an awarded project right now.</div>'}
@@ -175,7 +181,12 @@
   }
 
   function wireView(v) {
-    v.querySelectorAll('[data-person]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); go({ tab: 'org', focus: el.dataset.person }); window.scrollTo({ top: 0 }); }));
+    const open = (el) => { go({ tab: 'org', focus: el.dataset.person }); window.scrollTo({ top: 0 }); };
+    v.querySelectorAll('a.ct').forEach(a => a.addEventListener('click', (e) => e.stopPropagation()));   // the email link opens mail, not the person
+    v.querySelectorAll('[data-person]').forEach(el => {
+      el.addEventListener('click', (e) => { e.preventDefault(); open(el); });
+      if (el.classList.contains('pc')) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(el); } });
+    });
     v.querySelectorAll('[data-top]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); const r = roots(); go({ tab: 'org', focus: r.length === 1 ? r[0].id : null }); if (r.length !== 1) { state.focus = null; render(); } }));
     v.querySelectorAll('[data-client]').forEach(el => el.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); go({ tab: 'clients', client: el.dataset.client, project: el.dataset.project || null }); if (!el.dataset.project) window.scrollTo({ top: 0 }); }));
     const cf = v.querySelector('#c-filter');
