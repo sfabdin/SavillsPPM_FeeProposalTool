@@ -48,6 +48,8 @@
     }
     if (!pub.data) return gate('Not published yet', 'The directory hasn\'t been published. An admin publishes it from Staffing → Data Sources → PPM Directory.');
     ready(pub.data);
+    // every open of the page is one view on the Change Log (Sarah, 2026-12-16); previews are not views
+    D.logView(location.hash.replace(/^#/, '').split('/')[0] || 'org');
   }
   function gate(title, html) { root.innerHTML = `<div class="gate"><h2>${esc(title)}</h2><p>${html}</p></div>`; }
   function signInGate() {
@@ -115,10 +117,18 @@
     const sub = [p.department, p.location].filter(Boolean).join(' · ');
     return `<div class="pc" data-person="${esc(p.id)}" role="button" tabindex="0">${avatar(p, 'm')}<span style="min-width:0;flex:1"><div class="nm">${esc(p.name)}</div>${p.title ? `<div class="tt">${esc(p.title)}</div>` : ''}${x.role ? `<div class="role">${esc(x.role)}</div>` : ''}${x.when ? `<div class="xx">${esc(x.when)}</div>` : (!x.role && sub ? `<div class="xx">${esc(sub)}</div>` : '')}</span><span class="pc-side">${x.badge ? `<span class="badge">${esc(x.badge)}</span>` : ''}${contact(p, true)}</span></div>`;
   }
-  /* Email (and, once we know how the firm chats, Slack/Teams) — links only, nothing is sent from here. */
+  /* Email and Slack — links only, nothing is sent from here. The Slack link opens the person's profile in
+     the firm's workspace (Message is one click from there); the ids come from directory-contacts.json. */
+  function slackHref(p) {
+    const ws = DATA && DATA.slackWorkspace;
+    return ws && /^[UW][A-Z0-9]{6,}$/.test(p.slack || '') ? 'https://' + ws + '.slack.com/team/' + p.slack : '';
+  }
   function contact(p, small) {
-    if (!p.email) return '';
-    return `<a class="ct${small ? ' sm' : ''}" href="mailto:${esc(p.email)}" title="Email ${esc(p.name)} (${esc(p.email)})" aria-label="Email ${esc(p.name)}">✉${small ? '' : ' Email'}</a>`;
+    const out = [];
+    if (p.email) out.push(`<a class="ct${small ? ' sm' : ''}" href="mailto:${esc(p.email)}" title="Email ${esc(p.name)} (${esc(p.email)})" aria-label="Email ${esc(p.name)}">✉${small ? '' : ' Email'}</a>`);
+    const sl = slackHref(p);
+    if (sl) out.push(`<a class="ct ct-sl${small ? ' sm' : ''}" href="${esc(sl)}" target="_blank" rel="noopener" title="Message ${esc(p.name)} on Slack" aria-label="Slack ${esc(p.name)}">${small ? '#' : '# Slack'}</a>`);
+    return out.join(small ? '' : ' ');
   }
   function teamWhen(t) {
     if (t.upcoming) return 'Starts ' + ymTxt(t.start);
@@ -148,7 +158,7 @@
       <div class="focus">${avatar(p, 'l')}<div>
         <h2>${esc(p.name)}</h2>${p.title ? `<div class="ft">${esc(p.title)}</div>` : ''}
         <div class="fm">${[p.department, p.location].filter(Boolean).map(esc).join(' · ')}${p.offChart ? '<br>Not on the BambooHR org chart.' : ''}
-          ${p.email ? `<br><span class="ct-row">${contact(p, false)} <span class="c">${esc(p.email)}</span></span>` : ''}
+          ${(p.email || slackHref(p)) ? `<br><span class="ct-row">${contact(p, false)}${p.email ? ` <span class="c">${esc(p.email)}</span>` : ''}</span>` : ''}
           ${mgr ? `<br>Reports to <a data-person="${esc(mgr.id)}">${esc(mgr.name)}</a>` : ''}${reps.length ? `<br>${reps.length} direct report${reps.length === 1 ? '' : 's'}` : ''}</div>
         <p class="sec-h" style="margin-top:16px">Projects</p>
         ${projs.length ? `<ul class="plist">${projs.map(j => { const t = j.team.find(x => x.personId === p.id) || {}; return `<li><a data-client="${esc(IDX.clientOfProject[j.id])}" data-project="${esc(j.id)}">${esc(j.name)}</a> <span class="c">· <a data-client="${esc(IDX.clientOfProject[j.id])}" style="font-weight:400;color:#79828C">${esc(j.client)}</a>${t.role ? ' · ' + esc(t.role) : ''}${teamWhen(t) ? ' · ' + esc(teamWhen(t)) : ''}</span></li>`; }).join('')}</ul>` : '<div class="fm" style="margin-top:0">Not staffed on an awarded project right now.</div>'}

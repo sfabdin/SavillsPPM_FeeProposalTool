@@ -4500,7 +4500,7 @@
       s.people.forEach(p => { const rest = JSON.stringify(Object.assign({}, p, { email: '' })); if (/@/.test(rest)) fail('an address outside the email field: ' + p.name); });
       s.projects.forEach(j => { if (/@/.test(JSON.stringify(j))) fail('an email address on a project'); });
       if (/999999|1000000|"rate"|"pct"|"net"|"gross"|financials|hours/i.test(txt)) fail('a money / % / hours field is in the snapshot');
-      const ALLOWED = { person: ['id', 'name', 'title', 'department', 'location', 'managerId', 'email', 'photo', 'offChart'], project: ['id', 'name', 'client', 'location', 'lead', 'status', 'team'], team: ['personId', 'role', 'start', 'end', 'upcoming'] };
+      const ALLOWED = { person: ['id', 'name', 'title', 'department', 'location', 'managerId', 'email', 'slack', 'photo', 'offChart'], project: ['id', 'name', 'client', 'location', 'lead', 'status', 'team'], team: ['personId', 'role', 'start', 'end', 'upcoming'] };
       s.people.forEach(p => Object.keys(p).forEach(k => { if (!ALLOWED.person.includes(k)) fail('person field ' + k); }));
       s.projects.forEach(j => { Object.keys(j).forEach(k => { if (!ALLOWED.project.includes(k)) fail('project field ' + k); }); j.team.forEach(t => Object.keys(t).forEach(k => { if (!ALLOWED.team.includes(k)) fail('team field ' + k); })); });
     });
@@ -4520,6 +4520,54 @@
       if (!t || !t.upcoming) fail('Bob starts on Campus in Feb 2027: should be flagged upcoming');
       const ann = proj(s, 'Tower Move').team.find(x => x.personId === byName(s, 'Ann Able').id);
       eq(ann.role, 'Project Manager', 'Ann\'s role'); eq(ann.end, '', 'open-ended');
+    });
+    test('PPM Directory', 'marked as left on the roster: off the chart from that day, and their reports move up a level', () => {
+      const f = fixture(); f.roster = f.roster.map(r => r.id === 'r_ann' ? Object.assign({}, r, { active: false, leftYm: '2026-12' }) : r);
+      const s = D.build(f);
+      if (byName(s, 'Ann Able')) fail('Ann was marked as left this month and is still on the directory');
+      eq(byName(s, 'Bob Baker').managerId, byName(s, 'Bea Boss').id, 'Bob now shows under Bea');
+      if (proj(s, 'Tower Move') && proj(s, 'Tower Move').team.some(t => !s.people.some(p => p.id === t.personId))) fail('a team lists someone who is not in the directory');
+      eq(s.stats.leftOut, 1, 'counted as left out');
+      const g = fixture(); g.roster = g.roster.map(r => r.id === 'r_bob' ? Object.assign({}, r, { active: false }) : r);
+      if (byName(D.build(g), 'Bob Baker')) fail('a Leaver with no month set is still listed');
+    });
+    test('PPM Directory', 'BambooHR test records (Training Employee) are not people', () => {
+      const f = fixture(); f.org.people['name:training employee'] = { name: 'Training Employee', title: 'Test', supervisorEmail: '' };
+      if (byName(D.build(f), 'Training Employee')) fail('the BambooHR training record is listed');
+    });
+    test('PPM Directory', 'Slack: the member id and work email come from the contacts list, by name', () => {
+      const f = fixture(); f.contacts = { slackWorkspace: 'savillsamericas', people: { 'ann able': { slack: 'U0ANN12345', email: 'aable@savills.us' }, 'bob baker': { slack: 'javascript:alert(1)' }, 'cal contractor': { slack: 'U0CAL12345' } } };
+      const s = D.build(f);
+      eq(s.slackWorkspace, 'savillsamericas', 'workspace');
+      eq(byName(s, 'Ann Able').slack, 'U0ANN12345', 'Ann\'s Slack id'); eq(byName(s, 'Ann Able').email, 'aable@savills.us', 'the contacts email wins');
+      eq(byName(s, 'Bob Baker').slack, '', 'a value that is not a Slack id is dropped');
+      eq(byName(s, 'Cal Contractor').slack, 'U0CAL12345', 'someone off the chart gets theirs too');
+      eq(D.build(Object.assign(fixture(), { contacts: { slackWorkspace: 'evil.com/x', people: {} } })).slackWorkspace, '', 'a workspace that is not a plain name is dropped');
+    });
+    testAsync('PPM Directory', 'every view is written beside the directory, one file per viewer per month, and read back for the Change Log', async () => {
+      const realFetch = window.fetch; const posts = []; let stored = null;
+      const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => {
+        u = String(u); const m = (o && o.method) || 'GET';
+        if (/users\/me/.test(u)) return json({ id: '77', name: 'Vi Viewer', login: 'VI@savills.us' });
+        if (/folders\/448006119691\/items/.test(u)) return json({ entries: [{ type: 'folder', name: 'Views', id: 'V1' }], total_count: 1 });
+        if (/folders\/V1\/items/.test(u)) return json({ entries: [{ type: 'folder', name: '2026-12', id: 'M1' }], total_count: 1 });
+        if (/folders\/M1\/items/.test(u)) return json(stored ? { entries: [{ type: 'file', name: '77.json', id: 'F77', etag: '1' }], total_count: 1 } : { entries: [], total_count: 0 });
+        if (/files\/F77\/content/.test(u) && m === 'GET') return new Response(stored, { status: 200 });
+        if (m === 'POST' && /upload\.box\.com/.test(u)) { posts.push([u, o.body.get('attributes')]); stored = await o.body.get('file').text(); return json({ entries: [{ id: 'F77' }] }); }
+        return new Response('{}', { status: 404 });
+      };
+      const B = window.UFC_Box; const realTok = B && B.getAccessToken; if (B) B.getAccessToken = async () => 'test-token';
+      try {
+        if (!(await D.logView('org', new Date('2026-12-16T15:00:00Z')))) fail('first view not written');
+        if (!(await D.logView('clients', new Date('2026-12-16T15:05:00Z')))) fail('second view not written');
+        eq(posts.length, 2, 'two writes'); if (!/"parent":\{"id":"M1"\}/.test(posts[0][1])) fail('first write not into Views/2026-12: ' + posts[0][1]);
+        if (!/files\/F77\/content/.test(posts[1][0])) fail('second view did not add to the same file');
+        const d = JSON.parse(stored); eq(d.views.length, 2, 'both views kept'); eq(d.email, 'vi@savills.us', 'viewer');
+        const rows = await D.listViews(['2026-12']);
+        eq(rows.length, 2, 'Change Log rows'); eq(rows[0].action, 'directory-view', 'action'); eq(rows[0].actorName, 'Vi Viewer', 'who'); eq(rows[0].ts, '2026-12-16T15:05:00.000Z', 'newest first');
+      } finally { window.fetch = realFetch; if (B) B.getAccessToken = realTok; }
+      return true;
     });
     test('PPM Directory', 'headshots: exact, nickname, multi-word surname; a tie is left on initials', () => {
       const people = [

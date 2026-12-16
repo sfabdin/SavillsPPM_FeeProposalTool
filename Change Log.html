@@ -162,6 +162,7 @@
 <script src="universal-fee-calc/store.js"></script>
 <script src="universal-fee-calc/confirmed-book.js"></script>
 <script src="universal-fee-calc/box-adapter.js"></script>
+<script src="universal-fee-calc/directory-data.js"></script>
 <script src="universal-fee-calc/boot.js"></script>
 <script src="universal-fee-calc/ui.js"></script>
 <script src="universal-fee-calc/sync-status.js"></script>
@@ -208,6 +209,7 @@
     'staff-actuals': 'Hours imported', 'staff-actuals-clear': 'Hours cleared',
     'staff-titles': 'Titles filled', 'staff-rename': 'Projects renamed',
     'staff-map': 'Mapping', 'staff-gap-dismiss': 'Gap dismissed', 'staff-gap-restore': 'Gap restored',
+    'directory-view': 'Viewed the PPM Directory',
     'clockify-email': 'Clockify email', 'ready-to-bill': 'Ready to bill', 'invoice-request': 'Invoice request',
     'fin-line': 'Financial Tracking (TEST) line', 'fin-snapshot': 'Financial Tracking (TEST) snapshot', 'fin-opening': 'Unbilled opening balance', 'fin-export': 'Financial Tracking (TEST) export', 'fin-followup': 'Revenue follow-up', 'smallworks-import': 'Small Works import',
   };
@@ -219,7 +221,7 @@
     : /^(delete|purge|ledger-remove|baseline-delete|scenario-delete)$/.test(a) ? 'delete'
     : /^(book|co-approve|confirm-book)$/.test(a) ? 'book'
     : /^(status|slip|slip-remove)$/.test(a) ? 'status'
-    : /^open$/.test(a) ? 'open'
+    : /^(open|directory-view)$/.test(a) ? 'open'
     : /^(maintenance|vocab|import|activity-migrate|ledger-migrate|cycle-open|cycle-deadline|cycle-name|cycle-period|cycle-lock|cycle-reopen|cycle-review|cycle-delete|report-years|pt-months-cleanup|recon-lock|recon-reopen|recon-flash)$/.test(a) ? 'system'
     : /^(staff-|clockify-email$)/.test(a) ? 'staff'
     : /^(ready-to-bill|invoice-request|fin-line|fin-opening|fin-followup)$/.test(a) ? 'ledger'
@@ -240,11 +242,31 @@
      to draw one page is the difference between instant and noticeable once a
      few years have accumulated. */
   let _scoped = null;
+  /* PPM Directory views live beside the directory in the Box Intranet folder (a viewer may not have
+     the tool's data folder), one file per viewer per month — see logView in directory-data.js.
+     Admins only; read for the months this page shows. */
+  let DIR_VIEWS = []; const _dirMonths = new Set(); let _dirLoading = false;
+  async function loadDirectoryViews() {
+    const D = window.UFC_Directory, Box = window.UFC_Box;
+    if (!D || !D.listViews || !Box || !Box.enabled || _dirLoading) return;
+    if (!STORE.seesAllProjects(STORE.getCurrentUser())) return;
+    const months = monthsForRange(rangeDays || 3650).filter(m => !_dirMonths.has(m));
+    if (!months.length) return;
+    _dirLoading = true;
+    try {
+      const got = await D.listViews(rangeDays ? months : null);
+      months.forEach(m => _dirMonths.add(m));
+      const seen = new Set(DIR_VIEWS.map(e => e.id));
+      got.forEach(e => { if (!seen.has(e.id)) DIR_VIEWS.push(e); });
+      if (got.length) { _scoped = null; render(); }
+    } catch (e) { console.warn('PPM Directory views', e); }
+    finally { _dirLoading = false; }
+  }
   function scopedEntries() {
     if (_scoped) return _scoped;
     const all = STORE.listActivity ? STORE.listActivity(null) : [];
     const admin = STORE.seesAllProjects(STORE.getCurrentUser());
-    if (admin) return (_scoped = all);
+    if (admin) return (_scoped = DIR_VIEWS.length ? all.concat(DIR_VIEWS).sort((a, b) => (a.ts < b.ts ? 1 : -1)) : all);
     const visible = new Set(STORE.visibleProjects(STORE.listProjects()).map(p => p.id));
     return (_scoped = all.filter(e => e.projectId && visible.has(e.projectId)));
   }
@@ -767,6 +789,7 @@
       rangeDays = e.target.value ? parseInt(e.target.value, 10) : 0; limit = 200;
       render();                                   // draw what we have straight away
       if (await ensureMonthsLoaded()) render();    // then again with the months just fetched
+      loadDirectoryViews();
     });
     $('#csv').addEventListener('click', exportCsv);
   }
@@ -775,6 +798,7 @@
     wire(); render();
     // Boot pulled the current month; fetch whatever else the opening range wants.
     if (await ensureMonthsLoaded()) render();
+    loadDirectoryViews();
   }
   if (window.ufcReady && window.ufcReady.then) { window.ufcReady.then(boot); } else { boot(); }
 })();

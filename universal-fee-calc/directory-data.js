@@ -57,6 +57,8 @@
     for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
     return prefix + h.toString(36);
   }
+  /* BambooHR test / system records, not people. */
+  const NOT_PEOPLE = /^(training|test|demo)\s+(employee|user|account)\b/i;
   function fold(s) { return str(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
   function words(s) { return fold(s).replace(/[^a-z\s-]/g, ' ').replace(/-/g, '').split(/\s+/).filter(Boolean); }
   const compact = (s) => words(s).join('');
@@ -73,7 +75,20 @@
    *   isPlaceholder(person) → true for OPEN ROLE / TBD / pooled rows
    *   leaderName(raw) → display name of a project lead
    *   photos       { byPerson: { personId: fileId } }   (from matchPhotos)
+   *   contacts     { slackWorkspace, people: { "<name, lower case>": { slack, email } } }
+   *                (Main Source / directory-contacts.json — Slack member ids looked up by name)
    *   now          Date (defaults to today)
+   *
+   * HOW IT STAYS CURRENT (nothing here is a fixed list — every run rebuilds from the live books):
+   *   - New hire      → arrives in the BambooHR pull (org-latest.json) → the staffing page takes it and
+   *                     saves → auto-publish. They show with initials until a headshot folder exists
+   *                     (weekly rescan) and with Email only until the contacts file has their Slack id.
+   *   - Project shift → any allocation saved on Staffing → auto-publish (debounced 20 s).
+   *   - Project won / closed → the fee status is read on the next publish (staffing save, org pull,
+   *                     or the 12-hour stale check when an admin opens Staffing).
+   *   - Marked as left on the roster (Leaver / left month) → off the org chart and every team on the
+   *                     next publish; their reports move up to the next manager still here.
+   *   - Removed from BambooHR → gone with the next pull, same path as a new hire.
    */
   function build(input) {
     const o = input || {};
@@ -85,18 +100,31 @@
     const emailFor = o.emailFor || ((rp) => (rp && /@/.test(rp.email || '') ? rp.email : ''));
     const mail = (v) => { const e = str(v).toLowerCase(); return /^[^\s@<>"]+@[^\s@<>"]+\.[a-z]{2,}$/.test(e) ? e : ''; };
     const nowYm = ymNow(o.now);
+    // Marked as left on the roster: setPersonLeft sets leftYm AND active:false, so either one means gone —
+    // from the day it is marked, not from the month after.
+    const gone = (rp) => !!(rp && (rp.active === false || (rp.leftYm && nowYm >= rp.leftYm)));
+    const ct = (o.contacts && o.contacts.people) || {};
+    const ctFor = (...names) => { for (const n of names) { const c = n && (ct[fold(n).trim()] || ct[words(n).join(' ')]); if (c) return c; } return null; };
+    const slackId = (c) => (c && /^[UW][A-Z0-9]{6,}$/.test(str(c.slack)) ? str(c.slack) : '');
     const rosterById = {}; roster.forEach(p => { if (p && p.id) rosterById[p.id] = p; });
 
     // 1) people: everyone on the org chart …
-    const people = {}; const idForOrg = {};
+    const people = {}; const idForOrg = {}; const leftIds = {};
     Object.keys(orgPeople).forEach(k => {
       const op = orgPeople[k]; if (!op || !str(op.name)) return;
-      if (isPh({ name: op.name })) return;
-      const id = hid('p', k); idForOrg[k] = id;
+      if (isPh({ name: op.name }) || NOT_PEOPLE.test(str(op.name))) return;
       const rp = rosterById[(match.byOrgEmail || {})[k]];
-      people[id] = { id, name: str(op.name), title: str(op.title), department: str(op.department), location: str(op.location), managerId: '', email: mail(/@/.test(k) ? k : (op.email && /@/.test(op.email) ? op.email : emailFor(rp))), _key: k, _sup: str(op.supervisorEmail).toLowerCase(), _legal: str(op.legalName) };
+      if (gone(rp)) { leftIds[k] = true; return; }                     // marked as left on the roster
+      const id = hid('p', k); idForOrg[k] = id;
+      const c = ctFor(op.name, op.legalName);
+      people[id] = { id, name: str(op.name), title: str(op.title), department: str(op.department), location: str(op.location), managerId: '', email: mail((c && c.email) || (/@/.test(k) ? k : (op.email && /@/.test(op.email) ? op.email : emailFor(rp)))), slack: slackId(c), _key: k, _sup: str(op.supervisorEmail).toLowerCase(), _legal: str(op.legalName) };
     });
-    Object.values(people).forEach(p => { if (p._sup && idForOrg[p._sup] && idForOrg[p._sup] !== p.id) p.managerId = idForOrg[p._sup]; });
+    // reporting lines; when a manager has left, the line goes up to the next manager still here
+    Object.values(people).forEach(p => {
+      let sup = p._sup; const seen = new Set();
+      while (sup && leftIds[sup] && !seen.has(sup)) { seen.add(sup); sup = str((orgPeople[sup] || {}).supervisorEmail).toLowerCase(); }
+      if (sup && idForOrg[sup] && idForOrg[sup] !== p.id) p.managerId = idForOrg[sup];
+    });
 
     // 2) awarded projects (change orders fold into their parent)
     const recs = (o.projects || []).filter(r => r && r.id && !r._deleted);
@@ -119,13 +147,14 @@
       const end = str(a.end); if (end && end < nowYm) return;
       const rp = rosterById[a.personId] || { id: a.personId, name: a.personName || '' };
       if (isPh(rp) || rp.isPool) { skippedPlaceholders++; return; }
-      if (rp.active === false || (rp.leftYm && nowYm > rp.leftYm)) return;
+      if (gone(rp)) return;
       // the person on the directory: their org record when matched, else a roster-only entry
       const orgKey = match.byPerson && match.byPerson[a.personId];
       let pid = orgKey && idForOrg[orgKey];
       if (!pid) {
         pid = hid('r', a.personId);
         if (!people[pid]) people[pid] = { id: pid, name: str(rp.name) || 'Unnamed', title: str(rp.title), department: '', location: '', managerId: '', email: mail(emailFor(rp)), offChart: true, _key: 'roster:' + a.personId };
+        const c = ctFor(rp.name); if (c) { if (c.email && mail(c.email)) people[pid].email = mail(c.email); people[pid].slack = slackId(c); }
       }
       const role = str(a.contractRole || a.projectRole || a.role);
       const t = proj.team[pid] || (proj.team[pid] = { personId: pid, roles: [], start: '', end: '', open: false });
@@ -148,7 +177,7 @@
 
     const photos = (o.photos && o.photos.byPerson) || {};
     const outPeople = Object.values(people).map(p => {
-      const out = { id: p.id, name: p.name, title: p.title, department: p.department, location: p.location, managerId: p.managerId, email: p.email || '', photo: str(photos[p.id]) };
+      const out = { id: p.id, name: p.name, title: p.title, department: p.department, location: p.location, managerId: p.managerId, email: p.email || '', slack: p.slack || '', photo: str(photos[p.id]) };
       if (p.offChart) out.offChart = true;
       return out;
     }).sort((a, b) => a.name.localeCompare(b.name));
@@ -157,8 +186,9 @@
       schema: SCHEMA, kind: 'ppm-directory',
       builtAt: (o.now || new Date()).toISOString(),
       orgPulledAt: str(o.org && o.org.pulledAt),
+      slackWorkspace: /^[a-z0-9-]+$/.test(str(o.contacts && o.contacts.slackWorkspace)) ? str(o.contacts.slackWorkspace) : '',
       people: outPeople, projects, clients,
-      stats: { people: outPeople.length, projects: projects.length, clients: clients.length, awardedWithNoTeam: emptyAwarded, openRolesLeftOut: skippedPlaceholders },
+      stats: { leftOut: Object.keys(leftIds).length, people: outPeople.length, projects: projects.length, clients: clients.length, awardedWithNoTeam: emptyAwarded, openRolesLeftOut: skippedPlaceholders },
     };
   }
 
@@ -276,6 +306,19 @@
     return res.json().catch(() => ({}));
   }
 
+  /* Slack ids + work emails, by name. Kept in the PPM data folder (Main Source / directory-contacts.json)
+     because Slack has no link from an email address. A new hire has no Slack button until they are added
+     there (name in lower case → { slack: "U…", email }); everything else about them is automatic. */
+  const CONTACTS_FILE = 'directory-contacts.json';
+  async function readContacts() {
+    try {
+      const B = window.UFC_Box; if (!B || !B.listKind) return null;
+      const f = (await B.listKind('main')).find(e => e.name === CONTACTS_FILE); if (!f) return null;
+      const res = await api('/files/' + f.id + '/content'); if (!res.ok) return null;
+      return JSON.parse(await res.text());
+    } catch (e) { console.warn('PPM Directory contacts', e); return null; }
+  }
+
   // ---------- the live tool's side: snapshot from this browser's books ----------
   function inputsFromTool() {
     const S = window.UFC_Staff, ST = window.UFC_Store;
@@ -298,7 +341,8 @@
     const scan = (o.rescan || stale) ? await scanHeadshots(o.onProgress) : prevPhotos;
     const overrides = Object.assign({}, pd.photoOverrides || {}, o.overrides || {});
     Object.keys(overrides).forEach(k => { if (overrides[k] === null || overrides[k] === '') delete overrides[k]; });
-    const input = Object.assign(inputsFromTool(), o.input || {});
+    const contacts = o.input && 'contacts' in o.input ? o.input.contacts : await readContacts();
+    const input = Object.assign(inputsFromTool(), { contacts }, o.input || {});
     const bare = build(input);
     const orgPeople = (input.org && input.org.people) || {};
     const forMatch = bare.people.map(p => { const k = Object.keys(orgPeople).find(x => hid('p', x) === p.id); return { id: p.id, name: p.name, legalName: k ? orgPeople[k].legalName : '' }; });
@@ -306,6 +350,7 @@
     const snap = build(Object.assign({}, input, { photos: m }));
     snap.photoIndex = { scannedAt: scan.scannedAt, folders: scan.folders.map(f => ({ folderId: f.folderId, name: f.name, fileId: f.fileId })) };
     snap.photoOverrides = overrides;
+    snap.contactsReport = { slack: snap.people.filter(p => p.slack).length, of: snap.people.length };
     snap.photoReport = { matched: Object.keys(m.byPerson).length, unmatchedPeople: m.unmatchedPeople, unusedFolders: m.unusedFolders };
     return { snap, prev };
   }
@@ -338,5 +383,77 @@
     }, o.now ? 0 : CONFIG.autoDebounceMs);
   }
 
-  window.UFC_Directory = { CONFIG, SCHEMA, build, matchPhotos, pickHeadshot, splitFolder, hid, scanHeadshots, readPublished, prepare, publish, schedulePublish, status, listFolder, api };
+  // ---------- every view goes on the Change Log ----------
+  /* Sarah (2026-12-16): every view of the directory is recorded. A viewer may only have the Intranet,
+     not the tool's data folder where the Change Log lives, so each view is written next to the
+     directory: PPM Directory / Views / YYYY-MM / <box user id>.json = { name, email, views: [ { at, tab } ] }.
+     One file per viewer per month, so two people never write the same file; the Change Log page
+     (admins) reads the months it shows and lists each view as "Viewed the PPM Directory". */
+  const VIEWS_FOLDER = 'Views';
+  async function childFolder(parentId, name, create) {
+    const hit = (await listFolder(parentId)).find(e => e.type === 'folder' && e.name === name);
+    if (hit || !create) return hit ? hit.id : null;
+    const res = await api('/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, parent: { id: parentId } }) });
+    if (res.ok) return (await res.json()).id;
+    if (res.status === 409) {                                  // someone made it a moment ago
+      const j = await res.json().catch(() => ({})); const c = j.context_info && j.context_info.conflicts;
+      const id = c && (Array.isArray(c) ? c[0] && c[0].id : c.id); if (id) return id;
+      const again = (await listFolder(parentId)).find(e => e.type === 'folder' && e.name === name); if (again) return again.id;
+    }
+    const e = new Error('Box ' + res.status + ' making folder ' + name); e.status = res.status; throw e;
+  }
+  let _me = null;
+  async function me() {
+    if (_me) return _me;
+    const res = await api('/users/me?fields=id,name,login'); if (!res.ok) throw new Error('Box ' + res.status + ' reading the signed-in user');
+    return (_me = await res.json());
+  }
+  async function logView(tab, when) {
+    try {
+      const at = (when || new Date()).toISOString(); const month = at.slice(0, 7);
+      const u = await me();
+      const viewsId = await childFolder(CONFIG.folderId, VIEWS_FOLDER, true);
+      const monthId = await childFolder(viewsId, month, true);
+      const name = String(u.id) + '.json';
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const f = (await listFolder(monthId)).find(e => e.type === 'file' && e.name === name);
+        let doc = { kind: 'ppm-directory-views', name: str(u.name), email: str(u.login).toLowerCase(), views: [] };
+        if (f) { const r = await api('/files/' + f.id + '/content'); if (r.ok) { try { const d = JSON.parse(await r.text()); if (d && Array.isArray(d.views)) doc.views = d.views; } catch (e) {} } }
+        doc.views.push({ at, tab: str(tab).slice(0, 40) });
+        const t = await token(); const form = new FormData();
+        form.append('attributes', JSON.stringify(f ? { name } : { name, parent: { id: monthId } }));
+        form.append('file', new Blob([JSON.stringify(doc)], { type: 'application/json' }), name);
+        const url = f ? 'https://upload.box.com/api/2.0/files/' + f.id + '/content' : 'https://upload.box.com/api/2.0/files/content';
+        const headers = { Authorization: 'Bearer ' + t }; if (f && f.etag) headers['If-Match'] = f.etag;
+        const res = await fetch(url, { method: 'POST', headers, body: form });
+        if (res.ok) return true;
+        if (res.status !== 412 && res.status !== 409) return false;       // lost a race with their own other tab: read again
+      }
+      return false;
+    } catch (e) { console.warn('PPM Directory view log', e); return false; }   // a log must never stop the page
+  }
+  /** Views for the given months → Change Log entries (newest first). Admin side. */
+  async function listViews(months) {
+    const out = [];
+    const viewsId = await childFolder(CONFIG.folderId, VIEWS_FOLDER, false); if (!viewsId) return out;
+    const folders = (await listFolder(viewsId)).filter(e => e.type === 'folder' && (!months || months.includes(e.name)));
+    for (const mf of folders) {
+      const files = (await listFolder(mf.id)).filter(e => e.type === 'file' && /\.json$/.test(e.name));
+      let i = 0;
+      const worker = async () => {
+        while (i < files.length) {
+          const f = files[i++];
+          try {
+            const r = await api('/files/' + f.id + '/content'); if (!r.ok) continue;
+            const d = JSON.parse(await r.text()); const uid = f.name.replace(/\.json$/, '');
+            (d.views || []).forEach((v, n) => { if (v && v.at) out.push({ id: 'dv_' + uid + '_' + v.at + '_' + n, ts: v.at, actor: str(d.email), actorName: str(d.name) || str(d.email), action: 'directory-view', projectId: null, meta: { name: 'PPM Directory', tab: str(v.tab) } }); });
+          } catch (e) {}
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+    }
+    return out.sort((a, b) => (a.ts < b.ts ? 1 : -1));
+  }
+
+  window.UFC_Directory = { logView, listViews, readContacts, CONFIG, SCHEMA, build, matchPhotos, pickHeadshot, splitFolder, hid, scanHeadshots, readPublished, prepare, publish, schedulePublish, status, listFolder, api };
 })();
