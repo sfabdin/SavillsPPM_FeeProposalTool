@@ -249,7 +249,7 @@
        than one being singled out. */
     ['savills-ppm-fee-db:v1', 'savills-ppm-staff-db:v1', 'savills-ppm-studio-db:v1',
      'savills-ppm-revenue-db:v1', 'savills-ppm-history-db:v1', RATES_CACHE_KEY, 'ufc_box_etags_v1',
-     'savills-ppm-confirmed-db:v1', CONF_ETAGS_KEY, CONF_IDS_KEY
+     'savills-ppm-confirmed-db:v1', CONF_ETAGS_KEY, CONF_IDS_KEY, 'ppm-dir-preview', 'ppm-dir-overrides', 'ppm-dir-last-publish'
     /* Through the cache: a book that had spilled to memory + IndexedDB was
        not in localStorage, so removing it there left the whole copy behind
        for the next person on the machine — and the next boot read it as

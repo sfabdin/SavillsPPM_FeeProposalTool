@@ -40,7 +40,12 @@
       await window.UFC_Box.exchangeCode(code, state);   // the adapter refuses a state it did not issue
       // Return to the app (Projects Index). Where the user started can be
       // stashed in state before login if you want to bounce them back exactly.
-      window.location.replace('Projects Index.html');
+      // A page that only some people can use (the PPM Directory, open to the
+      // whole Intranet) asks to come back to itself; anything else lands on
+      // Projects Index. Only names on this list are honoured, never a URL.
+      let back = 'Projects Index.html';
+      try { const r = sessionStorage.getItem('ufc_return_to'); sessionStorage.removeItem('ufc_return_to'); if (['PPM Directory.html'].includes(r)) back = r; } catch (e) {}
+      window.location.replace(back);
     } catch (e) {
       t.textContent = 'Sign-in error'; t.className = 'err'; s.textContent = e.message;
     }

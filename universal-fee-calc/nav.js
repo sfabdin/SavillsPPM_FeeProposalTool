@@ -33,6 +33,8 @@
     // ── 2 · Plan the people (admins: everything; a revenue leader: their team) ──
     { href: 'Staffing Matrix.html',          label: 'Staffing, Bandwidth & Clockify', group: 'Plan the people',
       desc: 'Who is working on what and how loaded they are, in the order the work happens — Allocations, Staffing, Tracking — with the data up top. A revenue leader sees it scoped to their team from the org chart.' },
+    { href: 'PPM Directory.html',            label: 'PPM Directory',       group: 'Plan the people',
+      desc: 'The org chart and our clients and awarded projects, with headshots: search a person, project or client and see who is on what. Read-only, and open to everyone with the Box Intranet folder.' },
     // ── 3 · Commit the number ──
     { href: 'Revenue Projections.html',      label: 'Revenue Projections', group: 'Commit the number',
       desc: 'Monthly revenue outlook across the whole portfolio — booked plus probability-weighted pipeline.' },
