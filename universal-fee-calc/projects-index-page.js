@@ -257,13 +257,16 @@
 
   /* Per-year billings for a project (revised curve if it has approved COs,
      else the raw monthly series). Keyed to id+updatedAt so it only recomputes
-     when the record changes. Returns { 2026, 2027 }. */
+     when the record changes. Returns { [Y]: …, [Y+1]: … } for the default
+     year Y (STORE.defaultYear: 2027 from December 2026). */
   const _yearCache = new Map();
+  const kpiYear = () => (STORE.defaultYear ? STORE.defaultYear() : new Date().getFullYear());
   function feeByYear(p) {
-    const key = p.id + '|' + (p.updatedAt || '');
+    const Y = kpiYear();
+    const key = p.id + '|' + (p.updatedAt || '') + '|' + Y;
     const hit = _yearCache.get(key);
     if (hit) return hit;
-    const out = { 2026: 0, 2027: 0 };
+    const out = { [Y]: 0, [Y + 1]: 0 };
     const rc = STORE.revisedContract(p.id);
     if (rc.coCount) {
       rc.byMonth.forEach(m => {
@@ -283,13 +286,17 @@
   function renderKpis(allProjects) {
     // Parents only — change orders fold into their parent's revised contract.
     const parents = allProjects.filter(p => !STORE.isChangeOrder(p));
-    // Every dollar card is scoped to billings landing in CALENDAR 2026 (not
-    // whole-project lifetime value). Booked 2027 is surfaced separately.
+    // Every dollar card is scoped to billings landing in the DEFAULT YEAR
+    // (STORE.defaultYear — not whole-project lifetime value). Booked the
+    // year after is surfaced separately.
     // Lost / rated 7 bill nothing (store.isDeadPursuit) — no dollars here either.
+    const Y = kpiYear();
+    document.querySelectorAll('.kpi-y').forEach(el => { el.textContent = Y; });
+    document.querySelectorAll('.kpi-y1').forEach(el => { el.textContent = Y + 1; });
     const fees = parents.map(p => {
       if (isLost(p)) return { p, net: 0, net2027: 0 };
       const y = feeByYear(p);
-      return { p, net: y[2026], net2027: y[2027] };
+      return { p, net: y[Y], net2027: y[Y + 1] };
     });
     const total = fees.reduce((s, x) => s + x.net, 0);
     // Pipeline = open opportunities being actively pursued (submitted + negotiation).
@@ -299,7 +306,7 @@
     // Won = signed / awarded work (won, active, closed).
     const won = fees.filter(x => ['won','active','closed'].includes(x.p.project?.status))
                    .reduce((s, x) => s + x.net, 0);
-    // Booked 2027 = the same awarded work, billings landing in 2027.
+    // Booked next = the same awarded work, billings landing in the year after.
     const won2027 = fees.filter(x => ['won','active','closed'].includes(x.p.project?.status))
                    .reduce((s, x) => s + x.net2027, 0);
     // Probability-weighted forecast = every project × its rating confidence.

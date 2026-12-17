@@ -43,7 +43,7 @@
   /* ---------- state ---------- */
   const KEY = 'ufc_fin_test_v1';
   const VIEWS = [['sheet', 'Monthly sheet', 'One month of work performed: earned, the three snapshots, the billing.'], ['unbilled', 'Unbilled schedule', 'Accrued less billed, month by month, to a running balance per line.'], ['followups', 'Follow-ups', 'What tripped a rule, by revenue leader. Tick, preview, send.'], ['annual', 'Annual', 'The year in the Revenue Projections shape, fee shares as their own rows, earned · accrued · billed.']];
-  let VIEW = 'sheet', CYCLE = STORE.finYmPlus(NOW_KEY, -1), ASOF = CYCLE, TAB = 'all', LEADER = '', Q = '', YEAR = NOW_KEY.slice(0, 4), BASIS = 'earned';
+  let VIEW = 'sheet', CYCLE = STORE.finYmPlus(NOW_KEY, -1), ASOF = CYCLE, TAB = 'all', LEADER = '', Q = '', YEAR = String(STORE.defaultYear ? STORE.defaultYear(now) : now.getFullYear()), BASIS = 'earned';   // the default year (2027 from Dec 2026)
   try { const sv = JSON.parse(localStorage.getItem(KEY) || '{}'); if (/^\d{4}-\d{2}$/.test(sv.cycle || '')) CYCLE = sv.cycle; if (/^\d{4}-\d{2}$/.test(sv.asOf || '')) ASOF = sv.asOf; if (['all', 'fixed', 'timecard'].includes(sv.tab)) TAB = sv.tab; if (VIEWS.some(v => v[0] === sv.view)) VIEW = sv.view; if (/^\d{4}$/.test(sv.year || '')) YEAR = sv.year; if (['earned', 'accrued', 'billed'].includes(sv.basis)) BASIS = sv.basis; } catch (e) {}
   if (ASOF > NOW_KEY) ASOF = NOW_KEY;
   const remember = () => { try { localStorage.setItem(KEY, JSON.stringify({ view: VIEW, cycle: CYCLE, asOf: ASOF, tab: TAB, year: YEAR, basis: BASIS })); } catch (e) {} };

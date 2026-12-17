@@ -3578,8 +3578,13 @@
     let opts = '';
     for (let y = startY; y <= startY + 3; y++) for (let m = 1; m <= 12; m++) { const ym = y + '-' + String(m).padStart(2, '0'); opts += `<option value="${ym}">${S.ymLabel(ym)}</option>`; }
     sel.innerHTML = opts;
-    const def = now.getUTCFullYear() + '-01';
-    state.winStart = def; sel.value = def;
+    /* Opens on twelve months starting two months back (Sarah, Dec 2026:
+       Oct 2026 – Sep 2027), so the last two months of actuals sit beside
+       the year ahead. */
+    const back = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1));
+    const def = back.getUTCFullYear() + '-' + String(back.getUTCMonth() + 1).padStart(2, '0');
+    state.winStart = def; sel.value = def; state.winLen = 12;
+    const wl = $('#win-len'); if (wl) wl.value = '12';
   }
 
   function init() {
