@@ -43,7 +43,7 @@
         return [[al.length, 'rows'], [ppl, 'people'], [pj, 'projects'], [purs, 'pursuit rows']];
       }
       if (tile.id === 'staffing') {
-        const ppl = St.listPeople().filter(p => St.inView(p) && p.active !== false && !p.isPool); const ym = St.currentYM(); let over = 0, free = 0;
+        const ppl = St.listPeople().filter(p => St.inView(p) && p.active !== false && !p.isPool && !(St.isGroupPerson && St.isGroupPerson(p))); const ym = St.currentYM(); let over = 0, free = 0;
         ppl.forEach(p => { const l = St.personLoad(p.id, ym); if (l > 110) over++; else if (l < 50) free++; });
         return [[ppl.length, 'people'], [over, 'over 110% this month'], [free, 'under 50% this month']];
       }

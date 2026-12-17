@@ -1006,9 +1006,14 @@
       return metric === 'actual' ? act : act - plan * AX.planFrac(m);
     };
     rows.forEach(r => { r.vals = {}; let pk = 0, sum = 0, n = 0; ms.forEach(m => { const v = cellVal(r, m); r.vals[m] = v; if (v != null) { if (Math.abs(v) > Math.abs(pk)) pk = v; if (v) { sum += v; n++; } } }); r.peakShown = pk; r.avgShown = n ? sum / n : 0; });
-    const over = rows.filter(r => metric === 'var' ? r.peakShown > 10 : r.peakShown > 100).length;
+    // A group (e.g. Savills Relocation Management) is several heads on one row: 250% is
+    // two and a half people, so it is shown at its true level but never counted as over.
+    rows.forEach(r => { r.isGroup = S.isGroupPerson(r.person); });
+    const isOver = (r) => !r.isGroup && (metric === 'var' ? r.peakShown > 10 : r.peakShown > 100);
+    const over = rows.filter(isOver).length;
     const nh = rows.filter(r => r.person.isNewHire).length;
-    const avgLoad = rows.length ? rows.reduce((s, r) => s + r.avgShown, 0) / rows.length : 0;
+    const ppl1 = rows.filter(r => !r.isGroup);   // a group's 250% is heads, not one person's load
+    const avgLoad = ppl1.length ? ppl1.reduce((s, r) => s + r.avgShown, 0) / ppl1.length : 0;
     const overLbl = metric === 'plan' ? 'Over-allocated (peak &gt; 100%)' : metric === 'actual' ? 'Logged over capacity (peak &gt; 100%)' : 'Logged well over plan (&gt; +10 pts)';
     const avgLbl = metric === 'plan' ? 'Avg projected load, active months' : metric === 'actual' ? 'Avg actual load, months with hours' : 'Avg variance, actual − projected';
     const kpis = `<div class="kpi-strip">
@@ -1043,16 +1048,17 @@
         : ((r.person.capacityPct != null && r.person.capacityPct < 100) ? `<span class="nh-tag" style="background:#e3ecf7;color:#2f5d8f" title="Part time — measured against ${r.person.capacityPct}% of a full month (≈${Math.round(S.monthHours() * r.person.capacityPct / 100)} h/mo)">PT · ${r.person.capacityPct}%</span>` : '');
       const grp = S.personGroup(r.person);
       const grpTag = (!state.group && grp !== S.DEFAULT_GROUP) ? `<span class="nh-tag" style="background:#e7f0ee;color:#0E7C7B" title="Practice group — set on the Mapping tab">${esc(groupShort(grp))}</span>` : '';
-      const meta = [grpTag, r.person.isNewHire ? '<span class="nh-tag">New hire</span>' : '', r.person.isPool ? '<span class="nh-tag" style="background:#dff0ee;color:#0E7C7B" title="Shared contract pool — several people can bill toward this line">POOL</span>' : '', empTag, lvTag, r.person.title ? esc(r.person.title) : ''].filter(Boolean).join(' ');
+      const headsTag = r.isGroup ? `<span class="nh-tag" style="background:#dff0ee;color:#0E7C7B" title="A group, not one person: each 100% is one head, up to ${S.GROUP_MAX_PCT}% on a row. Never flagged as over-allocated.">GROUP · heads</span>` : '';
+      const meta = [grpTag, headsTag, r.person.isNewHire ? '<span class="nh-tag">New hire</span>' : '', r.person.isPool ? '<span class="nh-tag" style="background:#dff0ee;color:#0E7C7B" title="Shared contract pool — several people can bill toward this line">POOL</span>' : '', empTag, lvTag, r.person.title ? esc(r.person.title) : ''].filter(Boolean).join(' ');
       body += `<tr><td class="who"><div class="who-name" data-exp="${esc(r.person.id)}">${esc(r.person.name)}</div>${meta ? `<div class="who-meta">${meta}</div>` : ''}</td>`;
       ms.forEach(m => {
         const v = r.vals[m]; const plan = r.byMonth[m] || 0;
         const hasPursuit = metric === 'plan' && inWin.some(a => isPursuitAlloc(a) && S.allocActiveIn(a, m));
-        const cls = metric === 'var' ? vCls(v, plan) : (v == null ? 'nodata' : uCls(Math.round(v)));
+        const cls = metric === 'var' ? vCls(v, plan) : (v == null ? 'nodata' : uCls(r.isGroup ? Math.min(Math.round(v), 100) : Math.round(v)));
         const tip = v == null ? (m === AX.nowYm ? 'Too early in the month to judge' : 'No Clockify data for this month') : metric === 'plan' ? `${Math.round(v)}% projected` : metric === 'actual' ? `${Math.round(v)}% actual · ${Math.round(plan)}% projected` : `${fmtSigned(Math.round(v), 0)} pts vs ${Math.round(plan * AX.planFrac(m))}% projected${m === AX.nowYm ? ' (month to date)' : ''}`;
         body += `<td><span class="cell ${cls} ${hasPursuit ? 'has-pursuit' : ''} ${m < nowYm ? 'past' : ''}" title="${tip}${hasPursuit ? ' · includes pursuit hours' : ''}">${fmtCell(v)}</span></td>`;
       });
-      body += `<td>${projectCount}</td><td class="pk ${(metric === 'var' ? r.peakShown > 10 : r.peakShown > 100) ? 'over' : ''}">${metric === 'var' ? fmtSigned(Math.round(toU(r.peakShown)), 0) + (hrsMode() ? ' h' : '') : Math.round(toU(r.peakShown)) + (hrsMode() ? ' h' : '%')}</td></tr>`;
+      body += `<td>${projectCount}</td><td class="pk ${isOver(r) ? 'over' : ''}">${metric === 'var' ? fmtSigned(Math.round(toU(r.peakShown)), 0) + (hrsMode() ? ' h' : '') : Math.round(toU(r.peakShown)) + (hrsMode() ? ' h' : '%')}</td></tr>`;
       if (state.expandedRoster.has(r.person.id)) {
         let pr = '';
         if (metric === 'plan') {
@@ -1728,6 +1734,7 @@
     $('#am-start').value = a && a.start ? a.start : months()[0];
     $('#am-end').value = a && a.end ? a.end : S.ymAdd(months()[0], 11);
     $('#am-pct').value = a ? a.pct : 25;
+    syncPctMax();
     $('#am-note').value = a ? (a.note || '') : '';
     const ct = $('#am-contract');
     if (ct) {
@@ -1743,6 +1750,7 @@
       if (preset.client != null) $('#am-client').value = preset.client;
       if (preset.pct != null) $('#am-pct').value = preset.pct;
       if (preset.note != null) $('#am-note').value = preset.note;
+      syncPctMax();
     }
     updateAwardHint();
     $('#alloc-modal').classList.add('open');
@@ -1763,6 +1771,18 @@
     box.hidden = false;
     box.innerHTML = `<div style="padding:8px 12px;background:#e7f0ee;border-left:3px solid var(--sav-teal);display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span>🏆 This project is <b>${esc(STORE.STATUS_LABELS[status] || status)}</b> in the fee tool, but this row is still marked as a pursuit.</span><button type="button" class="btn btn-primary" id="am-award-set" style="padding:4px 12px;font-size:12px">Set to Active · Awarded</button></div>`;
     $('#am-award-set').onclick = () => { $('#am-status').value = 'Active'; $('#am-type').value = 'Awarded'; updateAwardHint(); };
+  }
+  /* A group (Savills Relocation Management) can be staffed past 100%, since
+     each 100% is one more head, so the % box allows up to the group limit
+     for them and 100% for everyone else. */
+  function syncPctMax() {
+    const inp = $('#am-pct'); if (!inp) return;
+    const nm = ($('#am-person').value || '').trim();
+    const person = nm ? (S.listPeople().find(p => S.namesMatch(p.name, nm)) || { name: nm }) : null;
+    const max = person ? S.maxPctFor(person) : 100;
+    inp.max = String(max);
+    const lbl = inp.previousElementSibling;
+    if (lbl && lbl.tagName === 'LABEL') lbl.textContent = max > 100 ? `Allocation % (group, up to ${max}%)` : 'Allocation %';
   }
   function closeAllocModal() { $('#alloc-modal').classList.remove('open'); state.editingAlloc = null; }
   /** Fee projects a new allocation may be filed under: every live parent for
@@ -1810,6 +1830,8 @@
       start: $('#am-start').value || null, end: $('#am-end').value || null,
       pct: +$('#am-pct').value || 0, note: $('#am-note').value.trim(),
     }, target || {});
+    const maxPct = S.maxPctFor(S.listPeople().find(p => S.namesMatch(p.name, name)) || { name });
+    if (rec.pct > maxPct) { UFC_UI.toast(maxPct > 100 ? `A group can carry up to ${maxPct}% on one row.` : 'One person tops out at 100% on a row.'); return; }
     try { S.saveAllocation(rec); }
     catch (e) { if (e && e.writeGuard) { UFC_UI.toast(e.message); return; } throw e; }
     const wasEdit = !!state.editingAlloc;
@@ -2189,7 +2211,8 @@
 
     // ---- people: overextension = planned load + actual burn vs capacity ----
     const bw = S.bandwidthGrid(ms, { includePursuit: state.incPursuit });
-    const ppl = bw.filter(r => r.activeMonths > 0).map(r => {
+    // a group (several heads on one row) is never overextended, nor headroom
+    const ppl = bw.filter(r => r.activeMonths > 0 && !S.isGroupPerson(r.person)).map(r => {
       const person = r.person;
       let act = 0; msPast.forEach(() => {});
       const mine = vm.filter(v => v.person.id === person.id);
@@ -2234,7 +2257,7 @@
     const fwdMs = ms.filter(m => m >= nowYm);
     const bwAll2 = S.bandwidthGrid(fwdMs, { includePursuit: true });
     const firmBy = {}; S.bandwidthGrid(fwdMs, { includePursuit: false }).forEach(r => firmBy[r.person.id] = r);
-    const pursuitPpl = bwAll2.map(r => {
+    const pursuitPpl = bwAll2.filter(r => !S.isGroupPerson(r.person)).map(r => {
       const f = firmBy[r.person.id];
       const all = r.avg || 0, firm = (f && f.avg) || 0, pur = all - firm;
       return pur >= 10 ? { person: r.person, all, firm, pur } : null;
@@ -2442,7 +2465,7 @@
       const leftN = (comp.left || []).filter(p => !q2 || p.name.toLowerCase().includes(q2)).length;
       if (leftN) sBody += `<tr><td colspan="6" style="font-size:12px;color:var(--sav-steel);padding:8px 0">${leftN} ${leftN === 1 ? 'person' : 'people'} marked as left the firm ${leftN === 1 ? 'is' : 'are'} not listed — <a href="#" data-goto-tab="mapping">see or undo in Mapping →</a></td></tr>`;
       const ph = (comp.placeholders || []).filter(p => !q2 || p.name.toLowerCase().includes(q2));
-      if (ph.length) sBody += `<tr><td colspan="6" style="font-size:12px;color:var(--sav-steel);padding:8px 0">${ph.length} open ${ph.length === 1 ? 'role or placeholder is' : 'roles and placeholders are'} not listed — they are unstaffed need on projects, not people to chase: ${ph.map(p => `${esc(p.name)}${canTidy ? ` <a href="#" data-nm-person="${esc(p.id)}" title="This is a real person — list them again">↺</a>` : ''}`).join(' · ')}</td></tr>`;
+      if (ph.length) sBody += `<tr><td colspan="6" style="font-size:12px;color:var(--sav-steel);padding:8px 0">${ph.length} open ${ph.length === 1 ? 'role, placeholder or group is' : 'roles, placeholders and groups are'} not listed — they are unstaffed need or whole groups on projects, not people to chase: ${ph.map(p => `${esc(p.name)}${canTidy ? ` <a href="#" data-nm-person="${esc(p.id)}" title="This is a real person — list them again">↺</a>` : ''}`).join(' · ')}</td></tr>`;
       bodyHtml = `<div class="hm-wrap"><table class="dt"><thead><tr>
           <th style="width:24%">Person</th><th>Trend · ${ms.length} month${ms.length === 1 ? '' : 's'}</th>
           <th class="num">Logged</th><th class="num">Their bar</th><th class="num">Missing</th><th class="num">Avg lag</th>
@@ -3602,6 +3625,7 @@
     $$('#tabs .tab').forEach(t => t.onclick = () => setTab(t.dataset.tab));
     $('#am-close').onclick = closeAllocModal; $('#am-cancel').onclick = closeAllocModal; $('#am-save').onclick = saveAllocModal;
     $('#am-project').addEventListener('change', () => { const fee = allocFeePick($('#am-project').value); if (fee && !$('#am-client').value.trim()) $('#am-client').value = fee.client; });
+    ['#am-person'].forEach(sel => { const el = $(sel); el.addEventListener('change', syncPctMax); el.addEventListener('input', syncPctMax); });
     ['#am-project', '#am-status', '#am-type'].forEach(sel => { const el = $(sel); el.addEventListener('change', updateAwardHint); el.addEventListener('input', updateAwardHint); });
     $('#alloc-modal').onclick = (e) => { if (e.target.id === 'alloc-modal') closeAllocModal(); };
     wireMailModal();

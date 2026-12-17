@@ -2067,6 +2067,31 @@
       return true;
     });
 
+    test('Staffing · groups', 'Savills Relocation Management is a group: a row can carry up to 700% (more heads), it is never flagged doubled or over-allocated, and a person still tops out at 100%', () => {
+      freshTrail(); const sq = (x, y, label) => (x === y) ? true : fail(label + ': ' + JSON.stringify(x) + ' ≠ ' + JSON.stringify(y));
+      ST.savePerson({ id: 'grp_srm', name: 'Savills Relocation Management', capacityPct: 100, active: true });
+      ST.savePerson({ id: 'grp_jo', name: 'Jo Planner', capacityPct: 100, active: true });
+      const g1 = ST.saveAllocation({ id: 'grp_1', personId: 'grp_srm', personName: 'Savills Relocation Management', project: 'Madison 2.0', client: 'JPMC', start: '2027-10', end: '2027-10', pct: 250 });
+      const g2 = ST.saveAllocation({ id: 'grp_2', personId: 'grp_srm', personName: 'Savills Relocation Management', project: 'Madison 2.0', client: 'JPMC', start: '2027-10', end: '2027-12', pct: 900 });
+      ST.saveAllocation({ id: 'grp_3', personId: 'grp_srm', personName: 'Savills Relocation Management', project: 'Madison 2.0', client: 'JPMC', start: '2027-10', end: '2027-10', pct: 100 });
+      const p1 = ST.saveAllocation({ id: 'grp_4', personId: 'grp_jo', personName: 'Jo Planner', project: 'Madison 2.0', client: 'JPMC', start: '2027-10', end: '2027-10', pct: 250 });
+      ST.saveAllocation({ id: 'grp_5', personId: 'grp_jo', personName: 'Jo Planner', project: 'Madison 2.0', client: 'JPMC', start: '2027-10', end: '2027-10', pct: 50 });
+      const dups = ST.duplicateAllocations().map(d => d.person.id);
+      const srm = ST.getPerson('grp_srm');
+      const avail = ST.comingAvailable({ minFreedPct: 1 }).map(r => r.person.id);
+      // a new group row whose roster record doesn't exist yet is recognised by name
+      const g3 = ST.saveAllocation({ personId: 'savills-relocation-management-2', personName: 'Savills Relocation Management', project: 'Other', client: 'X', start: '2027-01', pct: 400 });
+      // a roster record can say it is NOT a group, whatever its name
+      ST.savePerson({ id: 'grp_not', name: 'Relocation Management Desk', isGroup: false });
+      const n1 = ST.saveAllocation({ id: 'grp_6', personId: 'grp_not', personName: 'Relocation Management Desk', project: 'Other', client: 'X', start: '2027-01', pct: 300 });
+      return sq(g1.pct, 250, 'a group row keeps 250%') && sq(g2.pct, 700, 'and is capped at 700%') && sq(g3.pct, 400, 'a group named on the row before it is on the roster') &&
+             sq(p1.pct, 100, 'one person still tops out at 100% on a row') && sq(n1.pct, 100, 'isGroup:false wins over the name') &&
+             sq(ST.isGroupPerson(srm), true, 'recognised as a group') && sq(ST.maxPctFor(srm), 700, 'its row limit') && sq(ST.isPlaceholderPerson(srm), true, 'not a person to chase for hours') &&
+             sq(ST.isGroupPerson({ name: 'Jo Planner' }), false, 'a person is not a group') &&
+             sq(dups.includes('grp_srm'), false, 'a group with several rows on one project is not a double count') && sq(dups.includes('grp_jo'), true, 'a person with two rows still is') &&
+             sq(Math.round(ST.personLoad('grp_srm', '2027-10')), 1050, 'the group load is the heads added up') && sq(avail.includes('grp_srm'), false, 'a group is never "coming available"');
+    });
+
     test('Staffing · cleanup seed', 'a shipped repair deletes by id, folds names, ends a row, and skips what is already gone', () => {
       freshTrail();
       ST.savePerson({ id: 'cs_p', name: 'Pat Tester' });

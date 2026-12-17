@@ -47,8 +47,25 @@
     if (!p) return false;
     if (p.isPlaceholder === true || p.isPool) return true;
     if (p.isPlaceholder === false) return false;
+    if (isGroupPerson(p)) return true;
     return PLACEHOLDER_NAME.test(p.name || '');
   }
+  /* A GROUP IS SEVERAL HEADS ON ONE ROW. "Savills Relocation Management" is
+     another practice staffed onto PPM projects as one line: 250% there means
+     two and a half people, not one person at 250%. So a group may carry up
+     to GROUP_MAX_PCT on a row, is never flagged over-allocated or doubled,
+     and — like an open role — is not someone to chase for Clockify hours.
+     The name decides unless the roster record says otherwise (isGroup). */
+  const GROUP_NAME = /^\s*(savills\s+)?relocation\s+management\b|^\s*(savills\s+)?srm\b/i;
+  const GROUP_MAX_PCT = 700;
+  function isGroupPerson(p) {
+    if (!p) return false;
+    if (p.isGroup === true) return true;
+    if (p.isGroup === false) return false;
+    return GROUP_NAME.test(p.name || '');
+  }
+  /** The most one allocation row may carry for this person: 100%, or 700% for a group. */
+  function maxPctFor(p) { return isGroupPerson(p) ? GROUP_MAX_PCT : 100; }
   function cleanName(n) { return String(n || '').replace(/\[new hire\]/ig, '').trim().replace(/\s+/g, ' '); }
   /* Known name changes — old name (normalized) → current name. Applied at seed,
      re-import, and match time so both names resolve to ONE person. */
@@ -108,7 +125,9 @@
      enumerations clamp it to the window they are looking at. */
   const OPEN_END = '9999-12';
   const allocEnd = (a) => (a && a.end) || OPEN_END;
-  const clampPct = (v) => Math.max(0, Math.min(100, Number(v) || 0));
+  const clampPct = (v, max) => Math.max(0, Math.min(max || 100, Number(v) || 0));
+  /** clampPct against the person the row belongs to (a group may go past 100%). */
+  const clampFor = (v, person) => clampPct(v, maxPctFor(person));
   function ymAdd(ym, n) { let [y, m] = ym.split('-').map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return y + '-' + String(m).padStart(2, '0'); }
   function monthsBetween(a, b) { const out = []; let c = a; let g = 0; while (c <= b && g++ < 240) { out.push(c); c = ymAdd(c, 1); } return out; }
   function currentYM() { return ymOf(new Date()); }
@@ -839,7 +858,8 @@
     }
     if (!a.start || !/^\d{4}-\d{2}$/.test(String(a.start))) throw new Error('An allocation needs a start month (YYYY-MM).');
     if (a.end && String(a.end) < String(a.start)) throw new Error('An allocation cannot end before it starts.');
-    a.pct = clampPct(a.pct);
+    const owner = db.people[a.personId] || { name: a.personName || '' };
+    a.pct = clampFor(a.pct, owner);
     a.updatedAt = new Date().toISOString();
     try { const u = window.UFC_Store && window.UFC_Store.getCurrentUser(); if (u && u.username) a.updatedBy = u.username; } catch (e) {}
     const prev = a.id ? storedAlloc(a.id) : null;
@@ -853,7 +873,7 @@
       if (!a.contractRole && prev.contractRole) a.contractRole = prev.contractRole;
       if (!a.contractResource && prev.contractResource) a.contractResource = prev.contractResource;
       if (prev.contract) a.contract = prev.contract;
-      else if ((prev.contractRole || prev.contractResource) && !a.contract) a.contract = { pct: clampPct(prev.pct), start: prev.start || null, end: prev.end || null, frozenAt: new Date().toISOString() };
+      else if ((prev.contractRole || prev.contractResource) && !a.contract) a.contract = { pct: clampFor(prev.pct, owner), start: prev.start || null, end: prev.end || null, frozenAt: new Date().toISOString() };
     }
     if (!a.id) { a.id = 'al_' + Math.random().toString(36).slice(2, 9); db.allocations.push(a); }
     else { const i = db.allocations.findIndex(x => x.id === a.id); if (i >= 0) db.allocations[i] = a; else db.allocations.push(a); }
@@ -873,10 +893,11 @@
       null when it never came from a contract or still matches it. */
   function allocContractDrift(a) {
     const c = a && a.contract; if (!c) return null;
-    const pctChanged = clampPct(c.pct) !== clampPct(a.pct);
+    const owner = (readDb().people || {})[a.personId] || { name: a.personName || '' };
+    const pctChanged = clampFor(c.pct, owner) !== clampFor(a.pct, owner);
     const datesChanged = (c.start || null) !== (a.start || null) || (c.end || null) !== (a.end || null);
     if (!pctChanged && !datesChanged) return null;
-    return { pct: clampPct(c.pct), start: c.start || null, end: c.end || null, pctChanged, datesChanged };
+    return { pct: clampFor(c.pct, owner), start: c.start || null, end: c.end || null, pctChanged, datesChanged };
   }
   /** Soft-delete: keep a tombstone so the deletion survives a merge with a
       teammate's copy instead of the row resurrecting from their file. */
@@ -1275,6 +1296,7 @@
       if (!a || !a.personId) return;
       if (a.internal === 'leave' || isLeaveProject(a.project)) return;            // leave rows legitimately repeat
       if (!inView(a.personId)) return;
+      if (isGroupPerson(db.people[a.personId] || { name: a.personName })) return;   // a group's rows add up to more heads, not a double count
       const k = a.personId + '|' + allocKey(a);
       (groups[k] = groups[k] || []).push(a);
     });
@@ -2761,7 +2783,7 @@
     const minFreedPct = o.minFreedPct == null ? 25 : o.minFreedPct;
     const nowYm = currentYM();
     const nextMs = []; { let [fy, fm] = nowYm.split('-').map(Number); for (let i = 0; i < 4; i++) { nextMs.push(fy + '-' + String(fm).padStart(2, '0')); fm++; if (fm > 12) { fm = 1; fy++; } } }
-    return bandwidthGrid(nextMs, gridOpts).filter(r => !(r.person && r.person.nonBillable)).map(r => {
+    return bandwidthGrid(nextMs, gridOpts).filter(r => !(r.person && (r.person.nonBillable || isGroupPerson(r.person)))).map(r => {
       const cur = r.byMonth[nextMs[0]] || 0;
       const capped = Math.min(cur, 100);
       let best = null;
@@ -3734,7 +3756,7 @@
       const pid = known ? known.id : slug(shown + (isNewHireName(r.person) ? ' newhire' : ''));
       if (!fresh.people[pid]) fresh.people[pid] = { id: pid, name: known ? known.name : shown, isNewHire: isNewHireName(r.person), title: '', homeTeam: '', capacityPct: 100, active: true };
       if (keep[pid]) Object.assign(fresh.people[pid], keep[pid]);
-      const row = { id: 'al_' + Math.random().toString(36).slice(2, 9), personId: pid, project: r.proj, client: r.client, status: r.status || 'Active', type: r.type || 'Awarded', start: r.start, end: r.end || '', pct: clampPct(r.pct), note: r.note || '' };
+      const row = { id: 'al_' + Math.random().toString(36).slice(2, 9), personId: pid, project: r.proj, client: r.client, status: r.status || 'Active', type: r.type || 'Awarded', start: r.start, end: r.end || '', pct: clampFor(r.pct, fresh.people[pid]), note: r.note || '' };
       const t = resolveLegacyName(r.proj, r.client); if (t) Object.assign(row, t); else row.legacyName = r.proj;
       fresh.allocations.push(row);
     });
@@ -3773,16 +3795,17 @@
     (plan.updates || []).forEach(u => {
       const a = byId[u.id]; if (!a) return;
       if (u.next.project != null) { delete a.feeId; delete a.internal; }
-      Object.assign(a, u.next); applyRef(a); a.pct = clampPct(a.pct); a.updatedAt = now; if (by) a.updatedBy = by;
+      Object.assign(a, u.next); applyRef(a); a.updatedAt = now; if (by) a.updatedBy = by;
       ensurePerson(a, u.title);
+      a.pct = clampFor(a.pct, db.people[a.personId]);
       rows.push('~ ' + (u.person || '') + ' · ' + (a.project || '') + ': ' + (u.summary || ''));
     });
     (plan.adds || []).forEach(r => {
       const a = Object.assign({ id: 'al_' + Math.random().toString(36).slice(2, 9) }, r.next, { updatedAt: now });
       if (by) a.updatedBy = by;
       applyRef(a);
-      a.pct = clampPct(a.pct);
       ensurePerson(a, r.title);
+      a.pct = clampFor(a.pct, db.people[a.personId]);
       db.allocations.push(a);
       // Contract name ≠ roster name (nickname, spelling drift)? Remember it, as the bridge does.
       if (a.contractResource && a.personName && !namesMatch(a.personName, a.contractResource)) {
@@ -3823,7 +3846,7 @@
     // the fee-keyed model
     INTERNAL_LINES, INTERNAL_ORDER, allocKey, keyParts, describeKey, keyForRef, labelIndex, planProjects, projectRefToTarget, resolveClockify, actualsIndex, clockifyNamesFor, unmappedClockify, clockifyProjectRows, legacyProjects, retargetLegacy, placeName, splitShares, sfHit, resolveLegacyName, pickFeeId, migrateToFeeKeys, ensureModel,
     mappingFlags, flagMapping, clearMappingFlag, unclaimedClockifyProjects, claimClockifyForFee, applyMappingSeeds, MAPPING_SEEDS, mergePeople, surnameSimilarity, applyCleanupSeed, applyCleanupSeeds, CLEANUP_SEEDS,
-    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, awardMismatches, markAwarded, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, setPersonPlaceholder, isPlaceholderPerson, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
+    unassignedRoles, contractStaffingGaps, dismissGap, restoreGap, dismissedGaps, gapKey, duplicateAllocations, awardMismatches, markAwarded, loggingWithoutAllocation, comingAvailable, substantialMacroTime, setPersonEmployment, personEmploymentType, setPersonLeft, setPersonJoined, setPersonPlaceholder, isPlaceholderPerson, isGroupPerson, maxPctFor, GROUP_MAX_PCT, likelyDuplicates, mergeDuplicate, addPersonFromClockify, hasLeftBy, complianceRows, complianceNote, lastTimeEntered, currentMonthExpectation, lastWorkedDays, COMPLIANCE_GRACE_WORKING_DAYS,
     allocationsForFeeProject, shiftAllocationsForFeeProject, pendingContractShifts,
     // clockify
     analyzeClockify, commitClockify, clearActuals,
