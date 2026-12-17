@@ -3199,7 +3199,8 @@
         <button class="btn btn-primary" id="dir-publish"${busy || pub === null ? ' disabled' : ''}>Publish to Intranet</button>
         <button class="btn btn-secondary" id="dir-rescan"${busy ? ' disabled' : ''} title="Re-list every folder in Intranet / Visual Assets / Headshots (otherwise weekly)">↻ Re-scan headshots</button>
         ${busy ? `<span class="vmini" id="dir-busy">${esc(busy)}</span>` : ''}
-      </div>${rep}`;
+      </div>
+      <div class="note-txt" style="margin-top:8px">Share the preview with anyone who uses this tool (it is not on the Intranet): <a href="PPM Directory.html?preview=1" target="_blank" rel="noopener" id="dir-share-link" style="font-weight:700">preview link ↗</a> <button class="btn btn-secondary" id="dir-copy" style="padding:3px 9px;font-size:11.5px">Copy link</button>${dirState.shared ? ' · saved ' + esc(agoTxt(dirState.shared)) : ''}</div>${rep}`;
   }
   function redrawDirectoryCard() { const el = $('#dir-card'); if (el) { el.innerHTML = directoryCardHtml(); wireDirectoryCard(); } }
   async function refreshDirectoryStatus() {
@@ -3218,6 +3219,8 @@
       if (mode === 'publish') snap = await D.publish({ rescan, overrides: dirOverrides(), onProgress });
       else snap = (await D.prepare({ rescan, overrides: dirOverrides(), onProgress, allowNoFolder: true })).snap;
       try { localStorage.setItem('ppm-dir-preview', JSON.stringify(snap)); } catch (e) {}
+      // also save it where other tool users (and your phone) can open it — the tool's folder, not the Intranet
+      if (mode === 'preview') { try { await D.saveSharedPreview(snap); dirState.shared = new Date().toISOString(); } catch (e) { dirState.shared = ''; toast('Preview built, but it could not be saved for others — ' + (e.message || e)); } }
       dirState.report = Object.assign({ mode: mode === 'publish' ? 'publish' : 'preview' }, snap);
       if (mode === 'publish') { try { localStorage.setItem(DIR_OV_KEY, '{}'); } catch (e) {} toast('PPM Directory published to Intranet ✓'); }
       if (tab) tab.location.href = 'PPM Directory.html?preview=1';
@@ -3229,6 +3232,10 @@
   function wireDirectoryCard() {
     if (dirState.pub === undefined && !dirState._asked) { dirState._asked = true; refreshDirectoryStatus(); }
     const pv = $('#dir-preview'); if (pv) pv.onclick = () => runDirectory('preview', false);
+    const cp = $('#dir-copy'); if (cp) cp.onclick = async () => {
+      const url = new URL('PPM Directory.html?preview=1', location.href).href;
+      try { await navigator.clipboard.writeText(url); toast('Preview link copied'); } catch (e) { prompt('Copy this link', url); }
+    };
     const rs = $('#dir-rescan'); if (rs) rs.onclick = () => runDirectory('preview', true);
     const pb = $('#dir-publish'); if (pb) pb.onclick = () => {
       const first = !(dirState.pub && dirState.pub.data);
