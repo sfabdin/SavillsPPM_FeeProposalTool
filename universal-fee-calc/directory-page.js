@@ -138,6 +138,11 @@
     if (sl) out.push(`<a class="ct ct-sl${small ? ' sm' : ''}" href="${esc(sl)}" target="_blank" rel="noopener" title="Message ${esc(p.name)} on Slack" aria-label="Slack ${esc(p.name)}">${small ? '#' : '# Slack'}</a>`);
     return out.join(small ? '' : ' ');
   }
+  /* Sarah (2026-12-17): someone on no active project is on internal work — "PPM Leadership" for the
+     top of the org (President, EVP, Chief / Head of), "PPM Internal" for everyone else. By title, so
+     a promotion in BambooHR moves them with no change here. */
+  const LEADERSHIP_TITLE = /\bpresident\b|\bchief\b|\bhead of\b/i;
+  function internalLabel(p) { return LEADERSHIP_TITLE.test(p.title || '') ? 'PPM Leadership' : 'PPM Internal'; }
   function teamWhen(t) {
     if (t.upcoming) return 'Starts ' + ymTxt(t.start);
     if (t.end) return 'Through ' + ymTxt(t.end);
@@ -169,7 +174,7 @@
           ${(p.email || slackHref(p)) ? `<br><span class="ct-row">${contact(p, false)}${p.email ? ` <span class="c">${esc(p.email)}</span>` : ''}</span>` : ''}
           ${mgr ? `<br>Reports to <a data-person="${esc(mgr.id)}">${esc(mgr.name)}</a>` : ''}${reps.length ? `<br>${reps.length} direct report${reps.length === 1 ? '' : 's'}` : ''}</div>
         <p class="sec-h" style="margin-top:16px">Projects</p>
-        ${projs.length ? `<ul class="plist">${projs.map(j => { const t = j.team.find(x => x.personId === p.id) || {}; return `<li><a data-client="${esc(IDX.clientOfProject[j.id])}" data-project="${esc(j.id)}">${esc(j.name)}</a> <span class="c">· <a data-client="${esc(IDX.clientOfProject[j.id])}" style="font-weight:400;color:#79828C">${esc(j.client)}</a>${t.role ? ' · ' + esc(t.role) : ''}${teamWhen(t) ? ' · ' + esc(teamWhen(t)) : ''}</span></li>`; }).join('')}</ul>` : '<div class="fm" style="margin-top:0">Not staffed on an active project right now.</div>'}
+        ${projs.length ? `<ul class="plist">${projs.map(j => { const t = j.team.find(x => x.personId === p.id) || {}; return `<li><a data-client="${esc(IDX.clientOfProject[j.id])}" data-project="${esc(j.id)}">${esc(j.name)}</a> <span class="c">· <a data-client="${esc(IDX.clientOfProject[j.id])}" style="font-weight:400;color:#79828C">${esc(j.client)}</a>${t.role ? ' · ' + esc(t.role) : ''}${teamWhen(t) ? ' · ' + esc(teamWhen(t)) : ''}</span></li>`; }).join('')}</ul>` : `<ul class="plist"><li><span style="font-weight:700;color:var(--sav-navy)">${internalLabel(p)}</span></li></ul>`}
       </div></div>
       ${reps.length ? `<p class="sec-h">Reports to ${esc(p.name.split(' ')[0])}</p><div class="grid" style="margin-bottom:22px">${reps.map(id => personCard(id, { badge: reportsBadge(id) })).join('')}</div>` : ''}
       ${peers.length ? `<p class="sec-h">Also reports to ${esc(mgr.name.split(' ')[0])}</p><div class="grid">${peers.map(id => personCard(id, { badge: reportsBadge(id) })).join('')}</div>` : ''}`;
