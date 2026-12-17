@@ -601,6 +601,29 @@
     return S.listProjects().some(x => x.id === p.id) || 'restored project missing from listProjects';
   });
 
+  test('Lost projects', 'markLost sets status, reason and date, keeps the record, and takes it off revenue', () => {
+    const p = S.saveProject(base({ project: { name: 'Lose me', client: 'Acme', status: 'submitted', rating: 3 } }));
+    const got = S.markLost(p.id, { reason: 'Too expensive', baseUpdatedAt: p.updatedAt });
+    if (!got) return 'markLost returned null';
+    const r = S.getProject(p.id);
+    if (r.project.status !== 'lost') return 'status not lost: ' + r.project.status;
+    if (r.project.lostReason !== 'Too expensive') return 'reason not kept';
+    if (!r.project.lostAt) return 'no lostAt';
+    if (!S.isDeadPursuit(r)) return 'a lost project must be a dead pursuit';
+    if (S.revenueSeries(r, window.RATES_CATALOG).length) return 'lost still bills';
+    return S.listProjects().some(x => x.id === p.id) || 'lost project left the book (it must stay for win/loss)';
+  });
+  test('Lost projects', 'restoreAsLost brings a deleted pursuit back marked lost', () => {
+    const p = S.saveProject(base({ project: { name: 'Deleted pursuit', client: 'Acme', status: 'submitted' } }));
+    S.deleteProject(p.id);
+    const back = S.restoreAsLost(p.id, { reason: 'Incumbent' });
+    if (!back) return 'restoreAsLost returned null';
+    const r = S.getProject(p.id);
+    if (!r || r._deleted) return 'not restored';
+    if (r.project.status !== 'lost' || r.project.lostReason !== 'Incumbent') return 'not marked lost: ' + r.project.status + '/' + r.project.lostReason;
+    return !S.listDeleted().some(x => x.id === p.id) || 'still listed as deleted';
+  });
+
   test('Data · tombstones', 'restoreDeleted on an old name-only tombstone leaves it alone', () => {
     const p = S.saveProject(base());
     S.deleteProject(p.id);

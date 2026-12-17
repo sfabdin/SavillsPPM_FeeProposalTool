@@ -23,6 +23,16 @@
   let sort = { col: 'updatedAt', dir: 'desc' };
   let quickEdit = false;   // superuser-only inline editing of Lead PE / type / industry
   let LAST_VIEW = null;    // the rows currently on screen — what "Export this view" writes
+  /* LOST PROJECTS. People deleted pursuits they lost because a lost project
+     still sat in every list like a live one — and a delete takes the record
+     out of Proposal Analytics (win rate, "why do we lose?"). So a lost (or
+     rated 7) project now sinks to the bottom of the table under its own
+     divider, greyed, and the divider can fold the group away (remembered on
+     this browser). The delete button asks "lost, or a mistake?" first. */
+  const HIDE_LOST_KEY = 'ufc_pi_hide_lost_v1';
+  let hideLost = false;
+  try { hideLost = localStorage.getItem(HIDE_LOST_KEY) === '1'; } catch (e) {}
+  const isLost = (p) => !!(STORE.isDeadPursuit && STORE.isDeadPursuit(p));
 
   /* ---------- Helpers ---------- */
   function $(s, r = document) { return r.querySelector(s); }
@@ -223,6 +233,9 @@
   function applySort(projects) {
     const dir = sort.dir === 'desc' ? -1 : 1;
     return [...projects].sort((a, b) => {
+      // Live work first, lost pursuits after, whatever the column sort.
+      const la = isLost(a), lb = isLost(b);
+      if (la !== lb) return la ? 1 : -1;
       let av, bv;
       switch (sort.col) {
         case 'name': av = a.project?.name || ''; bv = b.project?.name || ''; break;
@@ -272,7 +285,9 @@
     const parents = allProjects.filter(p => !STORE.isChangeOrder(p));
     // Every dollar card is scoped to billings landing in CALENDAR 2026 (not
     // whole-project lifetime value). Booked 2027 is surfaced separately.
+    // Lost / rated 7 bill nothing (store.isDeadPursuit) — no dollars here either.
     const fees = parents.map(p => {
+      if (isLost(p)) return { p, net: 0, net2027: 0 };
       const y = feeByYear(p);
       return { p, net: y[2026], net2027: y[2027] };
     });
@@ -299,6 +314,8 @@
     const wr = pursued ? Math.round((wonCount / pursued) * 100) : null;
 
     $('#kpi-count').textContent = parents.length;
+    { const nLost = parents.filter(isLost).length, el = $('#kpi-count-lost');
+      if (el) { el.hidden = !nLost; el.innerHTML = nLost ? `incl. <strong>${nLost}</strong> lost` : ''; } }
     $('#kpi-pipeline').textContent = fmtMoney(pipeline);
     $('#kpi-won').textContent = fmtMoney(won);
     $('#kpi-won-2027').textContent = fmtMoney(won2027);
@@ -309,7 +326,8 @@
 
   /* ---------- Client rollup ---------- */
   function renderClientRollup(allProjects) {
-    const parents = allProjects.filter(p => !STORE.isChangeOrder(p));
+    // A lost pursuit is not contract value: leave it out of the client roll-up.
+    const parents = allProjects.filter(p => !STORE.isChangeOrder(p) && !isLost(p));
     const rows = STORE.clientRollup(parents, p => projectFee(p).net);
     const hint = $('#cr-hint'), body = $('#cr-body');
     if (!rows.length) { if (hint) hint.textContent = ''; if (body) body.innerHTML = ''; return; }
@@ -390,7 +408,20 @@
     $('#rd-body').innerHTML = '<ul>' + items.map(x =>
       '<li><span class="rd-name"><b>' + esc(x.name || 'Untitled') + '</b>' + (x.client ? ' · ' + esc(x.client) : '') + '</span>' +
       '<span class="rd-who">deleted ' + esc(fmtRelative(x.deletedAt)) + (x.deletedBy ? ' by ' + esc(x.deletedBy) : '') + '</span>' +
+      ((x.record && x.record.project && x.record.project.status === 'lost') ? '' :
+        '<button class="btn btn-ghost rd-restore-lost" data-id="' + esc(x.id) + '" title="Bring it back marked Lost: it stays off revenue projections and greyed in this list, and counts in win/loss again">Restore as lost</button>') +
       '<button class="btn btn-ghost rd-restore" data-id="' + esc(x.id) + '">Restore</button></li>').join('') + '</ul>';
+    $$('#rd-body .rd-restore-lost').forEach(b => b.addEventListener('click', () => {
+      const id = b.dataset.id;
+      const rec = (items.find(x => x.id === id) || {}).record || {};
+      askLost(rec, { title: 'Restore as lost', intro: 'Bring <b>' + esc((rec.project && rec.project.name) || 'this project') + '</b> back marked <b>Lost</b>. It stays off revenue projections and greyed on this page, and counts in Proposal Analytics again.', deleteOption: false }).then(ans => {
+        if (!ans || ans.action !== 'lost') return;
+        try {
+          if (!STORE.restoreAsLost(id, { reason: ans.reason })) { alert('This one can no longer be restored here. It needs a Box backup of projects.json.'); return; }
+        } catch (err) { alert('Restore failed: ' + (err.message || err)); return; }
+        render();
+      });
+    }));
     $$('#rd-body .rd-restore').forEach(b => b.addEventListener('click', () => {
       const id = b.dataset.id;
       try {
@@ -411,6 +442,55 @@
     Box.pullActivityMonths([prev]).then(() => render()).catch(() => {});
   }
 
+  function doMarkLost(p, reason) {
+    try {
+      STORE.markLost(p.id, { reason, baseUpdatedAt: p.updatedAt });
+      try { window.UFC_UI.toast('Marked lost: ' + ((p.project && p.project.name) || 'project') + '. It is off revenue projections and greyed at the bottom of this list.'); } catch (e) {}
+    } catch (err) {
+      alert(err && err.code === 'STALE_WRITE'
+        ? 'Someone saved this project while you were looking. The table will refresh so you can try again.'
+        : 'Could not mark it lost: ' + (err.message || err));
+    }
+    render();
+  }
+  /* The "lost, or a mistake?" dialog. Resolves { action: 'lost', reason } |
+     { action: 'delete' } | null (cancelled). */
+  function askLost(p, o) {
+    o = o || {};
+    const pj = (p && p.project) || {};
+    const name = pj.name || 'Untitled';
+    return new Promise(resolve => {
+      const ov = document.createElement('div');
+      ov.className = 'lost-overlay';
+      ov.innerHTML = `<div class="lost-modal" role="dialog" aria-modal="true" aria-labelledby="lost-h">
+        <h3 id="lost-h">${esc(o.title || (o.deleteOption ? 'Did we lose this one?' : 'Mark as lost'))}</h3>
+        <p class="lm-intro">${o.intro || (o.deleteOption
+          ? `If <b>${esc(name)}</b> is a pursuit that didn't come through, mark it <b>Lost</b> instead of deleting it. It comes off revenue projections and sits greyed at the bottom of the Projects Index, but still counts in Proposal Analytics (win rate, why we lose).`
+          : `<b>${esc(name)}</b> comes off revenue projections and sits greyed at the bottom of the Projects Index. It still counts in Proposal Analytics (win rate, why we lose).`)}</p>
+        <label class="lm-lbl" for="lm-reason">Why did we lose it?</label>
+        <select id="lm-reason"><option value="">Not sure yet</option>${(STORE.LOST_REASONS || []).map(r => `<option ${pj.lostReason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select>
+        <div class="lm-actions">
+          <button type="button" class="btn btn-primary" data-a="lost">Mark as lost</button>
+          <button type="button" class="btn btn-ghost" data-a="cancel">Cancel</button>
+          ${o.deleteOption ? `<button type="button" class="lm-delete" data-a="delete" title="For a duplicate or a project created by mistake. Deleting removes it from Proposal Analytics; it can be restored from Recently deleted for 120 days.">Delete anyway (duplicate or mistake)</button>` : ''}
+        </div>
+      </div>`;
+      document.body.appendChild(ov);
+      const done = (v) => { document.removeEventListener('keydown', onKey); ov.remove(); resolve(v); };
+      const onKey = (e) => { if (e.key === 'Escape') done(null); };
+      document.addEventListener('keydown', onKey);
+      ov.addEventListener('click', (e) => {
+        if (e.target === ov) return done(null);
+        const a = e.target.closest('[data-a]'); if (!a) return;
+        const act = a.dataset.a;
+        if (act === 'cancel') return done(null);
+        if (act === 'delete') return done({ action: 'delete' });
+        if (act === 'lost') return done({ action: 'lost', reason: ov.querySelector('#lm-reason').value });
+      });
+      setTimeout(() => { const b = ov.querySelector('[data-a="lost"]'); if (b) b.focus(); }, 0);
+    });
+  }
+
   function render() {
     const everything = STORE.listProjects();
     buildIdentityBar(everything);
@@ -421,7 +501,11 @@
     populateFilters(all);
     renderKpis(all);
     renderClientRollup(all);
-    const filtered = applySort(applyFilters(all));
+    const sortedAll = applySort(applyFilters(all));
+    const lostCount = sortedAll.filter(p => !STORE.isChangeOrder(p) && isLost(p)).length;
+    // Filtering on status Lost is asking to see them: never fold them away then.
+    const foldLost = hideLost && filters.status !== 'lost';
+    const filtered = foldLost ? sortedAll.filter(p => !isLost(p)) : sortedAll;
     /* What "Export this view" writes. Captured HERE, after the access wall,
        the filters and the sort — so the workbook is the table you are looking
        at, in the order you are looking at it, and a member can never export
@@ -445,7 +529,7 @@
         </div>`;
       return;
     }
-    if (!filtered.length) {
+    if (!filtered.length && !lostCount) {
       host.innerHTML = `
         <div class="empty-state">
           <h3>No projects match these filters.</h3>
@@ -481,8 +565,20 @@
         : `<th class="${cls}">${c.label}</th>`;
     }).join('');
 
+    let dividerDone = false;
+    const lostDivider = () => {
+      const cs = cols.length;
+      return `<tr class="lost-divider"><td colspan="${cs}">
+        <span class="ld-title">Lost · ${lostCount}</span>
+        <span class="ld-note">Kept for win/loss history in Proposal Analytics. Not counted in revenue projections or the totals above.</span>
+        ${filters.status === 'lost' ? '' : `<button type="button" class="ld-toggle">${foldLost ? 'Show' : 'Hide'}</button>`}
+      </td></tr>`;
+    };
     const rowsHtml = filtered.filter(p => !STORE.isChangeOrder(p)).map(p => {
       const pj = p.project || {};
+      const lost = isLost(p);
+      let pre = '';
+      if (lost && !dividerDone) { dividerDone = true; pre = lostDivider(); }
       const fin = projectFee(p);
       const rc = STORE.revisedContract(p.id);
       const hasCOs = rc.coCount > 0;
@@ -500,7 +596,8 @@
       const nameSub = hasCOs
         ? `<span class="pname-sub">${esc(pj.industry || '—')} · revised contract${amendsTxt}</span>`
         : `<span class="pname-sub">${esc(pj.industry || '—')}${amendsTxt}</span>`;
-      return `<tr data-id="${p.id}">
+      const lostWhy = lost ? [pj.status === 'lost' ? (pj.lostReason || '') : 'rated 7 · Dead Pursuit', pj.lostAt ? 'lost ' + fmtRelative(pj.lostAt) : ''].filter(Boolean).join(' · ') : '';
+      return pre + `<tr data-id="${p.id}"${lost ? ' class="is-lost"' : ''}>
         ${quickEdit ? `
         <td><input class="qe-in" data-qe="client" data-id="${p.id}" value="${esc(pj.client || '')}" placeholder="Client"></td>
         <td><input class="qe-in" data-qe="name" data-id="${p.id}" value="${esc(pj.name || '')}" placeholder="Project name"></td>
@@ -513,7 +610,7 @@
           <div class="pname">${esc(pj.name || 'Untitled')}${nameSub}</div>
         </td>
         <td class="ploc">${pj.location && String(pj.location).trim() ? esc(pj.location) : '<span class="ploc-miss" title="No location recorded — the Executive Reporting map cannot place this project">no location</span>'}</td>
-        <td><span class="pill status-${statusKey}">${esc(statusLabel)}</span></td>`}
+        <td><span class="pill status-${statusKey}">${esc(statusLabel)}</span>${lostWhy ? `<div class="plost-why">${esc(lostWhy)}</div>` : ''}</td>`}
         ${quickEdit ? `
         <td><select class="qe-sel" data-qe="industry" data-id="${p.id}"><option value="">—</option>${STORE.INDUSTRIES.map(x => `<option ${pj.industry === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></td>
         <td><select class="qe-sel" data-qe="projectType" data-id="${p.id}"><option value="">—</option>${STORE.PROJECT_TYPES.map(t => `<option ${pj.projectType === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></td>
@@ -527,11 +624,12 @@
         <td>
           <div class="row-actions">
             <button class="icon-btn duplicate" data-id="${p.id}" title="Duplicate">⎘</button>
+            ${lost || !['draft', 'submitted', 'negotiation', 'hold'].includes(statusKey) ? '' : `<button class="icon-btn mark-lost" data-id="${p.id}" title="Mark as lost: keeps it for win/loss, takes it off revenue projections">Mark lost</button>`}
             <button class="icon-btn delete" data-id="${p.id}" title="Delete">×</button>
           </div>
         </td>
       </tr>`;
-    }).join('');
+    }).join('') + (foldLost && lostCount && !dividerDone ? lostDivider() : '');
 
     host.innerHTML = `
       <div class="projects-wrap">
@@ -602,14 +700,36 @@
         render();
       });
     });
-    // Delete
+    $$('.lost-divider .ld-toggle').forEach(b => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      hideLost = !hideLost;
+      try { localStorage.setItem(HIDE_LOST_KEY, hideLost ? '1' : '0'); } catch (err) {}
+      render();
+    }));
+    $$('.lost-divider').forEach(tr => tr.addEventListener('click', (e) => e.stopPropagation()));
+    // Mark lost
+    $$('.row-actions .mark-lost').forEach(b => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const p = STORE.getProject(b.dataset.id);
+      if (!p) return;
+      askLost(p, { deleteOption: false }).then(ans => { if (ans && ans.action === 'lost') doMarkLost(p, ans.reason); });
+    }));
+    // Delete — a live pursuit is asked "lost, or a mistake?" first: a delete
+    // takes it out of win/loss; marking it lost keeps it and hides it.
     $$('.row-actions .delete').forEach(b => b.addEventListener('click', (e) => {
       e.stopPropagation();
-      const id = e.target.dataset.id;
+      const id = b.dataset.id;
       const p = STORE.getProject(id);
-      if (!confirm(`Delete project "${p?.project?.name || 'Untitled'}"? You can restore it from Recently deleted, above the table, for 120 days.`)) return;
-      STORE.deleteProject(id);
-      render();
+      if (!p) return;
+      if (isLost(p)) {
+        if (!confirm(`Delete project "${p?.project?.name || 'Untitled'}"? It is already marked lost, so it is off revenue projections. Deleting also removes it from Proposal Analytics. You can restore it from Recently deleted, above the table, for 120 days.`)) return;
+        STORE.deleteProject(id); render(); return;
+      }
+      askLost(p, { deleteOption: true }).then(ans => {
+        if (!ans) return;
+        if (ans.action === 'lost') return doMarkLost(p, ans.reason);
+        if (ans.action === 'delete') { STORE.deleteProject(id); render(); }
+      });
     }));
     // Duplicate
     $$('.row-actions .duplicate').forEach(b => b.addEventListener('click', (e) => {

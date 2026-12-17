@@ -188,7 +188,12 @@
     });
 
     // Row filters
+    /* Lost / rated 7 never show here. They bill nothing, and a row of $0 for
+       a pursuit we lost is exactly why people deleted projects instead of
+       marking them lost (which wipes them from Proposal Analytics too). The
+       record stays in the book; the Projects Index keeps it, greyed. */
     let rows = ALL.filter(r => {
+      if (r.dead) return false;
       if (!showClosed && r.status === 'closed') return false;
       if (f.client && r.client !== f.client) return false;
       if (f.leader && !r.leaders.includes(f.leader)) return false;
@@ -217,11 +222,14 @@
     const dupes = findDoubleCounts(rows);
     const dupIds = new Set(dupes.map(d => d.row.p.id));
     renderDoubleCounts(dupes);
-    const closedHidden = showClosed ? 0 : ALL.filter(r => r.status === 'closed').length;
-    $('#filt-count').textContent = `${rows.length} of ${ALL.length} projects`
+    const closedHidden = showClosed ? 0 : ALL.filter(r => !r.dead && r.status === 'closed').length;
+    const lostHidden = ALL.filter(r => r.dead).length;
+    $('#filt-count').textContent = `${rows.length} of ${ALL.length - lostHidden} projects`
       + (f.service ? ` · ${f.service} only` : '')
       + ({ pass: ' · with pass-through', broker: ' · with broker fee share', either: ' · with pass-through or fee share', none: ' · neither pass-through nor fee share' }[f.has] || '')
-      + (closedHidden ? ` · ${closedHidden} closed out hidden` : '');
+      + (closedHidden ? ` · ${closedHidden} closed out hidden` : '')
+      + (lostHidden ? ` · ${lostHidden} lost not shown` : '');
+    $('#filt-count').title = lostHidden ? 'Projects marked Lost or rated 7 (Dead Pursuit) never appear on projections. They stay on the Projects Index, greyed, and in Proposal Analytics.' : '';
 
     // Column (time) filter predicate
     const monthAllowed = (y, m) => {
@@ -325,7 +333,7 @@
         lastRating = r.rating;
         const gExcl = r.rating > 4 ? ' excluded' : '';
         const colspan = cols.length + 4;
-        html += `<tr class="group-row${gExcl}"><td colspan="${colspan}">${r.rating} · ${meta.label}${r.rating === 7 ? ' — dead or lost · zeroed here, kept in the book for history' : r.rating > 4 ? ' — excluded from totals' : ''}</td></tr>`;
+        html += `<tr class="group-row${gExcl}"><td colspan="${colspan}">${r.rating} · ${meta.label}${r.rating > 4 ? ' — excluded from totals' : ''}</td></tr>`;
       }
 
       const pj = r.p.project || {};
@@ -481,7 +489,7 @@
     // ---- Legend ----
     $('#legend').innerHTML = STORE.RATINGS.map(r => {
       const c = { 1:'#1f8a5b',2:'#3AA95C',3:'var(--sav-yellow)',4:'var(--sav-orange)',5:'var(--sav-steel)',6:'var(--sav-steel)',7:'var(--sav-steel)' }[r.n];
-      return `<span class="lg"><span class="dot" style="background:${c}"></span>${r.n} ${r.label}</span>`;
+      return `<span class="lg"${r.n === 7 ? ' title="Lost and Dead Pursuit projects are not shown on this page. They stay on the Projects Index, greyed."' : ''}><span class="dot" style="background:${c}"></span>${r.n} ${r.label}${r.n === 7 ? ' / Lost (not shown)' : ''}</span>`;
     }).join('');
   }
 
