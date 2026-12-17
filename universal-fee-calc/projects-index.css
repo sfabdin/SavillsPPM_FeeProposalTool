@@ -426,3 +426,30 @@
 .recently-deleted .rd-name { flex: 1; min-width: 0; }
 .recently-deleted .rd-who { color: #4a4f5e; font-size: 12px; white-space: nowrap; }
 .recently-deleted .rd-restore { padding: 4px 12px; font-size: 12px; }
+
+/* ---- Lost projects: greyed, grouped at the bottom, foldable ---- */
+.projects-table tbody tr.lost-divider { cursor: default; background: #f4f2ee; }
+.projects-table tbody tr.lost-divider:hover { background: #f4f2ee; }
+.projects-table tbody tr.lost-divider td { padding: 10px 14px; border-top: 2px solid rgba(37,39,58,.18); }
+.lost-divider .ld-title { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; font-weight: 800; color: var(--sav-steel); margin-right: 12px; }
+.lost-divider .ld-note { font-size: 12px; color: #4a4f5e; }
+.lost-divider .ld-toggle { float: right; background: none; border: 1px solid rgba(37,39,58,.25); padding: 3px 12px; font: 700 11px var(--font-display); letter-spacing: .08em; text-transform: uppercase; color: var(--sav-navy); cursor: pointer; }
+.lost-divider .ld-toggle:hover { background: var(--sav-navy); color: #fff; }
+.projects-table tbody tr.is-lost td { color: #8b9099; background: #fafaf8; }
+.projects-table tbody tr.is-lost .pname, .projects-table tbody tr.is-lost .pclient { color: #8b9099; font-weight: 600; }
+.projects-table tbody tr.is-lost .pfee { color: #9aa0a8; text-decoration: line-through; text-decoration-color: rgba(37,39,58,.3); }
+.projects-table tbody tr.is-lost .pill { filter: grayscale(.4); opacity: .85; }
+.projects-table tbody tr.is-lost:hover td { background: var(--sav-cream); }
+.plost-why { font-size: 11px; color: #8b9099; margin-top: 4px; white-space: nowrap; }
+.row-actions .icon-btn.mark-lost { width: auto; padding: 0 8px; font-size: 11px; letter-spacing: .04em; white-space: nowrap; }
+.row-actions .icon-btn.mark-lost:hover { background: var(--sav-steel); color: #fff; }
+
+.lost-overlay { position: fixed; inset: 0; z-index: 1200; background: rgba(20,21,34,.46); display: flex; align-items: flex-start; justify-content: center; padding: 12vh 18px 18px; }
+.lost-modal { width: 100%; max-width: 520px; background: #fff; border-top: 4px solid var(--sav-navy); box-shadow: 0 24px 60px rgba(20,21,34,.32); padding: 22px 26px 20px; }
+.lost-modal h3 { font-family: var(--font-display); font-size: 19px; font-weight: 900; color: var(--sav-navy); margin: 0 0 8px; }
+.lost-modal .lm-intro { font-size: 13.5px; line-height: 1.5; color: #4a4f5e; margin: 0 0 14px; }
+.lost-modal .lm-lbl { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; font-weight: 800; color: var(--sav-steel); margin-bottom: 6px; }
+.lost-modal select { width: 100%; padding: 8px 10px; font-size: 14px; border: 1px solid rgba(37,39,58,.25); }
+.lost-modal .lm-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.lost-modal .lm-delete { margin-left: auto; background: none; border: 0; color: var(--sav-red); font-size: 12px; text-decoration: underline; cursor: pointer; padding: 4px 0; }
+.recently-deleted .rd-restore-lost { padding: 4px 12px; font-size: 12px; }

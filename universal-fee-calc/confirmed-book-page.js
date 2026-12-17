@@ -476,7 +476,8 @@
     const c = C.getCycle(ym); if (!c) { toast('That book is not loaded.'); return; }
     const title = C.bookTitle(c), period = C.periodLabel(c);
     const years = S.getReportYears();
-    const rows = X.bookRows(C.bookRecords(ym), C.changeOrderIndex(ym), window.RATES_CATALOG);
+    // Lost / rated 7 rows bill nothing and are left off, as on Revenue Projections.
+    const rows = X.bookRows(C.bookRecords(ym), C.changeOrderIndex(ym), window.RATES_CATALOG).filter(r => !r.dead);
     if (!rows.length) { toast('Nothing in “' + title + '” yet — no one has confirmed.'); return; }
     const V = X.viewFor(rows, years);
     const sum = C.cycleSummary(ym);

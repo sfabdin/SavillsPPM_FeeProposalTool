@@ -1294,6 +1294,28 @@
     return rec;
   }
 
+  /** Mark a project Lost — the alternative to deleting a pursuit nobody
+      wants to see any more. A lost project bills nothing (isDeadPursuit),
+      never shows on Revenue Projections, and sits greyed at the bottom of
+      the Projects Index, but it stays in the book so Proposal Analytics
+      still counts it in the win rate and in "why do we lose?".
+      opts: { reason, baseUpdatedAt }. Logs a 'status' entry via saveProject. */
+  function markLost(id, opts) {
+    opts = opts || {};
+    const p = getProject(id);
+    if (!p) return null;
+    const pj = { ...(p.project || {}), status: 'lost' };
+    if (opts.reason) pj.lostReason = String(opts.reason);
+    if (!pj.lostAt) pj.lostAt = new Date().toISOString();
+    return saveProject({ ...p, project: pj }, opts.baseUpdatedAt ? { baseUpdatedAt: opts.baseUpdatedAt } : {});
+  }
+  /** Bring back a deleted pursuit as Lost, so it counts in win/loss again. */
+  function restoreAsLost(id, opts) {
+    const rec = restoreDeleted(id);
+    if (!rec) return null;
+    return markLost(id, opts);
+  }
+
   /** Deleted projects that can still be brought back (their tombstone kept
       the record), newest delete first, behind the same access wall as the
       live list: a member sees only deletes of projects they could see.
@@ -4655,7 +4677,7 @@
     isChangeOrder, isApprovedChangeOrder, approvedChangeOrders, approvedChangeOrdersIndex, createChangeOrder,
     reconcileImport,
     projectSlips, recordSlip, removeSlip, reconcileSlip, allOpenSlips,
-    recordAdjustment, shiftSchedule, clearStaffingShift, billingSeries, revenueSeries, isDeadPursuit,
+    recordAdjustment, shiftSchedule, clearStaffingShift, billingSeries, revenueSeries, isDeadPursuit, markLost, restoreAsLost,
     detachChangeOrder, changeOrderDelta, changeOrderRoleDiff, revisedContract, clientRollup,
     enumerateMonths, computeMonthsByPhase,
     getCurrentUser, isAdmin, adminEmails, bookWatcherEmails, marketingEmails, noticeHtml, emailFonts, completenessOf, isFinished, isSmallWorks, COMPLETENESS_FIELDS, buildCompletenessDigest, publishCompletenessDigest, seesAllProjects, userOwnsProject, visibleProjects, canUseTool, TOOL_GRANTS,
