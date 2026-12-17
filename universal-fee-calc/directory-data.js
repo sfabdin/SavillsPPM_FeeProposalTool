@@ -58,7 +58,9 @@
     return prefix + h.toString(36);
   }
   /* BambooHR test / system records, not people. */
-  const NOT_PEOPLE = /^(training|test|demo)\s+(employee|user|account)\b/i;
+  const NOT_PEOPLE = /^(training|test|demo)\s+(employee|user|account)\b|^savills\b/i;
+  /* Staffing rows that are time, not a project. */
+  const INTERNAL = /internal|non[- ]?billable|leaves? of absence|business development|^bd\b|\bpto\b|holiday|vacation|training|admin(istration)?$/i;
   function fold(s) { return str(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
   function words(s) { return fold(s).replace(/[^a-z\s-]/g, ' ').replace(/-/g, '').split(/\s+/).filter(Boolean); }
   const compact = (s) => words(s).join('');
@@ -84,8 +86,9 @@
    *                     saves → auto-publish. They show with initials until a headshot folder exists
    *                     (weekly rescan) and with Email only until the contacts file has their Slack id.
    *   - Project shift → any allocation saved on Staffing → auto-publish (debounced 20 s).
-   *   - Project won / closed → the fee status is read on the next publish (staffing save, org pull,
-   *                     or the 12-hour stale check when an admin opens Staffing).
+   *   - Which projects show: every staffing row marked Active (not Pursuit) that hasn't ended, on its fee
+   *                     record's project (any fee status) or, with no fee record, its own client / project.
+   *   - Names: the tool's roster name; BambooHR's is only used to match (by work email, then name).
    *   - Marked as left on the roster (Leaver / left month) → off the org chart and every team on the
    *                     next publish; their reports move up to the next manager still here.
    *   - Removed from BambooHR → gone with the next pull, same path as a new hire.
@@ -108,16 +111,34 @@
     const slackId = (c) => (c && /^[UW][A-Z0-9]{6,}$/.test(str(c.slack)) ? str(c.slack) : '');
     const rosterById = {}; roster.forEach(p => { if (p && p.id) rosterById[p.id] = p; });
 
+    // 0) who on the roster is who in BambooHR. The tool's own match first; then by work email — the
+    //    roster's address against the org key or the contacts list — which catches a used name that
+    //    differs from the legal one (Liza = Eliza, Eno = Yinuo, Ginger = Virginia).
+    const orgForRoster = Object.assign({}, match.byPerson || {});
+    const emailToOrg = {};
+    Object.keys(orgPeople).forEach(k => {
+      const op = orgPeople[k] || {}; if (/@/.test(k)) emailToOrg[k.toLowerCase()] = k;
+      const c = ctFor(op.name, op.legalName); if (c && mail(c.email) && !emailToOrg[mail(c.email)]) emailToOrg[mail(c.email)] = k;
+    });
+    const taken = new Set(Object.values(orgForRoster));
+    roster.forEach(rp => {
+      if (!rp || !rp.id || orgForRoster[rp.id] || rp.isPool) return;
+      const e = mail(rp.email) || mail(emailFor(rp)); const k = e && emailToOrg[e];
+      if (k && !taken.has(k)) { orgForRoster[rp.id] = k; taken.add(k); }
+    });
+    const rosterForOrg = {}; Object.keys(orgForRoster).forEach(rid => { rosterForOrg[orgForRoster[rid]] = rid; });
+
     // 1) people: everyone on the org chart …
     const people = {}; const idForOrg = {}; const leftIds = {};
     Object.keys(orgPeople).forEach(k => {
       const op = orgPeople[k]; if (!op || !str(op.name)) return;
       if (isPh({ name: op.name }) || NOT_PEOPLE.test(str(op.name))) return;
-      const rp = rosterById[(match.byOrgEmail || {})[k]];
+      const rp = rosterById[rosterForOrg[k] || (match.byOrgEmail || {})[k]];
       if (gone(rp)) { leftIds[k] = true; return; }                     // marked as left on the roster
       const id = hid('p', k); idForOrg[k] = id;
       const c = ctFor(op.name, op.legalName);
-      people[id] = { id, name: str(op.name), title: str(op.title), department: str(op.department), location: str(op.location), managerId: '', email: mail((c && c.email) || (/@/.test(k) ? k : (op.email && /@/.test(op.email) ? op.email : emailFor(rp)))), slack: slackId(c), _key: k, _sup: str(op.supervisorEmail).toLowerCase(), _legal: str(op.legalName) };
+      // Sarah (2026-12-17): the name the tool uses, not BambooHR's legal one
+      people[id] = { id, name: (str(rp && rp.name) && str(rp.name) !== str(rp.name).toLowerCase() ? str(rp.name) : '') || str(op.name), _bamboo: str(op.name), title: str(op.title), department: str(op.department), location: str(op.location), managerId: '', email: mail((c && c.email) || (/@/.test(k) ? k : (op.email && /@/.test(op.email) ? op.email : emailFor(rp)))), slack: slackId(c), _key: k, _sup: str(op.supervisorEmail).toLowerCase(), _legal: str(op.legalName) };
     });
     // reporting lines; when a manager has left, the line goes up to the next manager still here
     Object.values(people).forEach(p => {
@@ -126,30 +147,50 @@
       if (sup && idForOrg[sup] && idForOrg[sup] !== p.id) p.managerId = idForOrg[sup];
     });
 
-    // 2) awarded projects (change orders fold into their parent)
+    // 2) projects. Sarah (2026-12-17): anything ACTIVE in staffing shows, whatever the fee record's
+    //    status (a draft fee with an Active · Awarded row still counts). Pursuit rows never show.
+    //    A staffing row with no fee record shows under its own client / project text, unless it is
+    //    internal time. An awarded fee with nobody actively staffed is counted, not shown.
     const recs = (o.projects || []).filter(r => r && r.id && !r._deleted);
     const recById = {}; recs.forEach(r => { recById[r.id] = r; });
     const parentOf = (id) => { const r = recById[id]; const par = r && r.changeOrder && r.changeOrder.parentId; return par && recById[par] ? par : id; };
     const awarded = {};
+    const fromFee = (r) => { const pj = r.project || {}; return { id: hid('j', r.id), name: str(pj.name) || 'Unnamed project', client: str(pj.client) || 'No client named', location: str(pj.location), lead: str(leaderName(pj.leadId || pj.lead)), status: str(pj.status).toLowerCase() === 'won' ? 'Won' : 'Active', team: {} }; };
+    const awardedFees = new Set();
     recs.forEach(r => {
       if (r.changeOrder && r.changeOrder.parentId) return;
-      const pj = r.project || {};
-      if (!AWARDED.has(str(pj.status).toLowerCase())) return;
-      if (!str(pj.name)) return;
-      awarded[r.id] = { id: hid('j', r.id), name: str(pj.name), client: str(pj.client) || 'No client named', location: str(pj.location), lead: str(leaderName(pj.leadId || pj.lead)), status: str(pj.status).toLowerCase() === 'won' ? 'Won' : 'Active', team: {} };
+      if (AWARDED.has(str((r.project || {}).status).toLowerCase()) && str((r.project || {}).name)) awardedFees.add(r.id);
     });
+    const deletedIds = new Set((o.projects || []).filter(r => r && r.id && r._deleted).map(r => String(r.id)));
+    /** The project an allocation belongs on, or null when it should not show. */
+    function projectFor(a) {
+      const status = str(a.status).toLowerCase(), type = str(a.type).toLowerCase();
+      const fid = a.feeId ? parentOf(String(a.feeId)) : '';
+      if (fid && deletedIds.has(fid)) return null;
+      const rec = fid && recById[fid];
+      const active = status ? status === 'active' : (type ? type === 'awarded' : !!(rec && awardedFees.has(fid)));
+      if (!active) return null;
+      if (rec) return awarded['f:' + fid] || (awarded['f:' + fid] = fromFee(rec));
+      // no fee record: the staffing row's own client / project
+      const text = str(a.project); if (!text || INTERNAL.test(text)) return null;
+      const parts = text.split(/\s+[—–-]\s+/); const client = str(a.client) || (parts.length > 1 ? parts[0] : '') || 'Other work';
+      const name = parts.length > 1 && fold(parts[0]) === fold(client) ? parts.slice(1).join(' — ') : text;
+      const key = 'x:' + fold(client) + '|' + fold(name);
+      return awarded[key] || (awarded[key] = { id: hid('j', key), name, client, location: '', lead: '', status: 'Active', team: {} });
+    }
 
     // 3) who is on them: allocations that are not over yet, by real people still here
     let skippedPlaceholders = 0;
     (o.allocations || []).forEach(a => {
-      if (!a || !a.feeId || !a.personId) return;
-      const fid = parentOf(String(a.feeId)); const proj = awarded[fid]; if (!proj) return;
+      if (!a || !a.personId) return;
       const end = str(a.end); if (end && end < nowYm) return;
-      const rp = rosterById[a.personId] || { id: a.personId, name: a.personName || '' };
-      if (isPh(rp) || rp.isPool) { skippedPlaceholders++; return; }
+      const proj = projectFor(a); if (!proj) return;
+      const rp = rosterById[a.personId];
+      if (!rp) return;                                                 // no roster record: nobody to show
+      if (isPh(rp) || rp.isPool || NOT_PEOPLE.test(str(rp.name))) { skippedPlaceholders++; return; }
       if (gone(rp)) return;
       // the person on the directory: their org record when matched, else a roster-only entry
-      const orgKey = match.byPerson && match.byPerson[a.personId];
+      const orgKey = orgForRoster[a.personId];
       let pid = orgKey && idForOrg[orgKey];
       if (!pid) {
         pid = hid('r', a.personId);
@@ -169,7 +210,7 @@
       team: Object.values(p.team).map(t => ({ personId: t.personId, role: t.roles.join(' / '), start: t.start, end: t.open ? '' : t.end, upcoming: !!(t.start && t.start > nowYm) }))
         .sort((a, b) => (people[a.personId].name).localeCompare(people[b.personId].name)),
     })).sort((a, b) => a.client.localeCompare(b.client) || a.name.localeCompare(b.name));
-    const emptyAwarded = Object.values(awarded).filter(p => !Object.keys(p.team).length).length;
+    const emptyAwarded = [...awardedFees].filter(fid => { const p = awarded['f:' + fid]; return !p || !Object.keys(p.team).length; }).length;
 
     const byClient = {};
     projects.forEach(p => { (byClient[p.client] = byClient[p.client] || []).push(p.id); });
@@ -346,7 +387,7 @@
     const input = Object.assign(inputsFromTool(), { contacts }, o.input || {});
     const bare = build(input);
     const orgPeople = (input.org && input.org.people) || {};
-    const forMatch = bare.people.map(p => { const k = Object.keys(orgPeople).find(x => hid('p', x) === p.id); return { id: p.id, name: p.name, legalName: k ? orgPeople[k].legalName : '' }; });
+    const forMatch = bare.people.map(p => { const k = Object.keys(orgPeople).find(x => hid('p', x) === p.id); const op = k ? orgPeople[k] : null; return { id: p.id, name: p.name, legalName: op ? (fold(op.name) !== fold(p.name) ? op.name : op.legalName) : '' }; });
     const m = matchPhotos(forMatch, scan.folders, overrides);
     const snap = build(Object.assign({}, input, { photos: m }));
     snap.photoIndex = { scannedAt: scan.scannedAt, folders: scan.folders.map(f => ({ folderId: f.folderId, name: f.name, fileId: f.fileId })) };
