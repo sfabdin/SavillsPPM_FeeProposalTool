@@ -127,15 +127,20 @@
   }
   /* Email and Slack — links only, nothing is sent from here. The Slack link opens the person's profile in
      the firm's workspace (Message is one click from there); the ids come from directory-contacts.json. */
+  /* Sarah (2026-12-17): open a message in the Slack app, not their profile in a browser.
+     slack://user?team=…&id=… opens a direct message in the desktop or phone app; without the app
+     installed the click does nothing (only Slack users would click it anyway). */
   function slackHref(p) {
-    const ws = DATA && DATA.slackWorkspace;
-    return ws && /^[UW][A-Z0-9]{6,}$/.test(p.slack || '') ? 'https://' + ws + '.slack.com/team/' + p.slack : '';
+    const team = (DATA && DATA.slackTeam) || (D.CONFIG && D.CONFIG.slackTeam) || '';
+    if (!/^T[A-Z0-9]{6,}$/.test(team) || !/^[UW][A-Z0-9]{6,}$/.test(p.slack || '')) return '';
+    return 'slack://user?team=' + team + '&id=' + p.slack;
   }
+  const SLACK_LOGO = '<svg class="sl-logo" viewBox="0 0 122.8 122.8" aria-hidden="true"><path d="M25.8 77.6c0 7.1-5.8 12.9-12.9 12.9S0 84.7 0 77.6s5.8-12.9 12.9-12.9h12.9v12.9zm6.5 0c0-7.1 5.8-12.9 12.9-12.9s12.9 5.8 12.9 12.9v32.3c0 7.1-5.8 12.9-12.9 12.9s-12.9-5.8-12.9-12.9V77.6z" fill="#E01E5A"/><path d="M45.2 25.8c-7.1 0-12.9-5.8-12.9-12.9S38.1 0 45.2 0s12.9 5.8 12.9 12.9v12.9H45.2zm0 6.5c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9H12.9C5.8 58.1 0 52.3 0 45.2s5.8-12.9 12.9-12.9h32.3z" fill="#36C5F0"/><path d="M97 45.2c0-7.1 5.8-12.9 12.9-12.9s12.9 5.8 12.9 12.9-5.8 12.9-12.9 12.9H97V45.2zm-6.5 0c0 7.1-5.8 12.9-12.9 12.9s-12.9-5.8-12.9-12.9V12.9C64.7 5.8 70.5 0 77.6 0s12.9 5.8 12.9 12.9v32.3z" fill="#2EB67D"/><path d="M77.6 97c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9-12.9-5.8-12.9-12.9V97h12.9zm0-6.5c-7.1 0-12.9-5.8-12.9-12.9s5.8-12.9 12.9-12.9h32.3c7.1 0 12.9 5.8 12.9 12.9s-5.8 12.9-12.9 12.9H77.6z" fill="#ECB22E"/></svg>';
   function contact(p, small) {
     const out = [];
     if (p.email) out.push(`<a class="ct${small ? ' sm' : ''}" href="mailto:${esc(p.email)}" title="Email ${esc(p.name)} (${esc(p.email)})" aria-label="Email ${esc(p.name)}">✉${small ? '' : ' Email'}</a>`);
     const sl = slackHref(p);
-    if (sl) out.push(`<a class="ct ct-sl${small ? ' sm' : ''}" href="${esc(sl)}" target="_blank" rel="noopener" title="Message ${esc(p.name)} on Slack" aria-label="Slack ${esc(p.name)}">${small ? '#' : '# Slack'}</a>`);
+    if (sl) out.push(`<a class="ct ct-sl${small ? ' sm' : ''}" href="${esc(sl)}" title="Message ${esc(p.name)} in Slack" aria-label="Message ${esc(p.name)} in Slack">${SLACK_LOGO}${small ? '' : ' Slack'}</a>`);
     return out.join(small ? '' : ' ');
   }
   /* Sarah (2026-12-17): someone on no active project is on internal work — "PPM Leadership" for the

@@ -37,6 +37,9 @@
   'use strict';
 
   const CONFIG = {
+    // Savills Americas Slack workspace id (from Slack's reply-by-email address, eb-<TEAM>-<USER>-…).
+    // Needed for slack://user links, which open a direct message in the Slack app.
+    slackTeam: 'TTRCW3BJ9',
     intranetFolderId: '235156806254',   // Box: Intranet
     folderId: '448006119691',           // Box: Intranet / PPM Directory (made by Sarah, 2026-12-16)
     folderName: 'PPM Directory',
@@ -228,6 +231,7 @@
       builtAt: (o.now || new Date()).toISOString(),
       orgPulledAt: str(o.org && o.org.pulledAt),
       slackWorkspace: /^[a-z0-9-]+$/.test(str(o.contacts && o.contacts.slackWorkspace)) ? str(o.contacts.slackWorkspace) : '',
+      slackTeam: /^T[A-Z0-9]{6,}$/.test(str(o.contacts && o.contacts.slackTeam)) ? str(o.contacts.slackTeam) : CONFIG.slackTeam,
       people: outPeople, projects, clients,
       stats: { leftOut: Object.keys(leftIds).length, people: outPeople.length, projects: projects.length, clients: clients.length, awardedWithNoTeam: emptyAwarded, openRolesLeftOut: skippedPlaceholders },
     };
