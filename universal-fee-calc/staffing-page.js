@@ -3192,7 +3192,7 @@
     }
     const busy = dirState.busy;
     return `<h3>⑤ PPM Directory <span class="vmini">(Intranet)</span></h3>
-      <p>The read-only org chart and client / project view for everyone with the Box Intranet folder: <a href="PPM Directory.html" target="_blank" rel="noopener" style="font-weight:700">open the PPM Directory ↗</a>. Awarded work only; no open roles, no allocation %, no fees, rates or hours. Headshots come from Intranet / Visual Assets / Headshots.</p>
+      <p>The read-only org chart and client / project view for everyone with the Box Intranet folder: <a href="PPM Directory.html" target="_blank" rel="noopener" style="font-weight:700">open the PPM Directory ↗</a>. Projects with someone staffed as Active (no pursuits); no open roles, no allocation %, no fees, rates or hours. Headshots come from Intranet / Visual Assets / Headshots.</p>
       <div class="note-txt">${status}</div>
       <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button class="btn btn-secondary" id="dir-preview"${busy ? ' disabled' : ''}>👁 Preview</button>

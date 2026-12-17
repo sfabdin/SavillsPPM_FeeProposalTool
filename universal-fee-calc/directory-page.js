@@ -72,7 +72,7 @@
     (snap.clients || []).forEach(c => { IDX.clients[c.id] = c; c.projectIds.forEach(pid => { IDX.clientOfProject[pid] = c.id; }); });
     Object.values(IDX.reports).forEach(a => a.sort((x, y) => IDX.people[x].name.localeCompare(IDX.people[y].name)));
     const st = snap.stats || {};
-    meta.innerHTML = `${PREVIEW ? '<b>Preview</b> built ' + esc(when(snap.builtAt)) : 'Updated ' + esc(when(snap.publishedAt || snap.builtAt))} · ${st.people || 0} people · ${st.clients || 0} clients · ${st.projects || 0} awarded projects`;
+    meta.innerHTML = `${PREVIEW ? '<b>Preview</b> built ' + esc(when(snap.builtAt)) : 'Updated ' + esc(when(snap.publishedAt || snap.builtAt))} · ${st.people || 0} people · ${st.clients || 0} clients · ${st.projects || 0} active projects`;
     root.innerHTML = `${PREVIEW ? `<div class="preview-bar"><span><b>Preview — not published.</b> This is what the Intranet will see${snap.sharedBy ? ', built by ' + esc(snap.sharedBy) : ''}. Only people who use the fee and staffing tool can open this preview; nothing is on the Intranet until it is published.</span></div>` : ''}
       <div class="dir-search"><input id="dir-q" type="search" autocomplete="off" placeholder="Search people, projects, clients" aria-label="Search a person, project or client"><div class="sr-pop" id="dir-pop" hidden></div></div>
       <nav class="dir-tabs" role="tablist">
@@ -169,7 +169,7 @@
           ${(p.email || slackHref(p)) ? `<br><span class="ct-row">${contact(p, false)}${p.email ? ` <span class="c">${esc(p.email)}</span>` : ''}</span>` : ''}
           ${mgr ? `<br>Reports to <a data-person="${esc(mgr.id)}">${esc(mgr.name)}</a>` : ''}${reps.length ? `<br>${reps.length} direct report${reps.length === 1 ? '' : 's'}` : ''}</div>
         <p class="sec-h" style="margin-top:16px">Projects</p>
-        ${projs.length ? `<ul class="plist">${projs.map(j => { const t = j.team.find(x => x.personId === p.id) || {}; return `<li><a data-client="${esc(IDX.clientOfProject[j.id])}" data-project="${esc(j.id)}">${esc(j.name)}</a> <span class="c">· <a data-client="${esc(IDX.clientOfProject[j.id])}" style="font-weight:400;color:#79828C">${esc(j.client)}</a>${t.role ? ' · ' + esc(t.role) : ''}${teamWhen(t) ? ' · ' + esc(teamWhen(t)) : ''}</span></li>`; }).join('')}</ul>` : '<div class="fm" style="margin-top:0">Not staffed on an awarded project right now.</div>'}
+        ${projs.length ? `<ul class="plist">${projs.map(j => { const t = j.team.find(x => x.personId === p.id) || {}; return `<li><a data-client="${esc(IDX.clientOfProject[j.id])}" data-project="${esc(j.id)}">${esc(j.name)}</a> <span class="c">· <a data-client="${esc(IDX.clientOfProject[j.id])}" style="font-weight:400;color:#79828C">${esc(j.client)}</a>${t.role ? ' · ' + esc(t.role) : ''}${teamWhen(t) ? ' · ' + esc(teamWhen(t)) : ''}</span></li>`; }).join('')}</ul>` : '<div class="fm" style="margin-top:0">Not staffed on an active project right now.</div>'}
       </div></div>
       ${reps.length ? `<p class="sec-h">Reports to ${esc(p.name.split(' ')[0])}</p><div class="grid" style="margin-bottom:22px">${reps.map(id => personCard(id, { badge: reportsBadge(id) })).join('')}</div>` : ''}
       ${peers.length ? `<p class="sec-h">Also reports to ${esc(mgr.name.split(' ')[0])}</p><div class="grid">${peers.map(id => personCard(id, { badge: reportsBadge(id) })).join('')}</div>` : ''}`;
@@ -186,13 +186,13 @@
   // ---------- clients & projects ----------
   function clientsHtml() {
     const cl = DATA.clients || [];
-    if (!cl.length) return '<div class="empty">No awarded projects with people staffed on them yet.</div>';
+    if (!cl.length) return '<div class="empty">No active projects with people staffed on them yet.</div>';
     if (!state.client) state.client = cl[0].id;
     const c = IDX.clients[state.client];
     const projs = c.projectIds.map(id => IDX.projects[id]);
     const ppl = new Set(); projs.forEach(j => j.team.forEach(t => ppl.add(t.personId)));
     return `<div class="cp"><div class="clist"><input type="search" id="c-filter" placeholder="Filter clients…" aria-label="Filter clients">${cl.map(x => `<div class="ci${x.id === c.id ? ' on' : ''}" data-client="${esc(x.id)}" data-cname="${esc(x.name.toLowerCase())}"><span>${esc(x.name)}</span><span class="n">${x.projectIds.length}</span></div>`).join('')}</div>
-      <div><div class="chead"><h2>${esc(c.name)}</h2><p>${projs.length} awarded project${projs.length === 1 ? '' : 's'} · ${ppl.size} ${ppl.size === 1 ? 'person' : 'people'}</p></div>
+      <div><div class="chead"><h2>${esc(c.name)}</h2><p>${projs.length} active project${projs.length === 1 ? '' : 's'} · ${ppl.size} ${ppl.size === 1 ? 'person' : 'people'}</p></div>
       ${projs.map(j => `<div class="proj${j.id === state.project ? ' hl' : ''}" data-proj="${esc(j.id)}"><div class="proj-h"><h3>${esc(j.name)}</h3><span class="chip">${esc(j.status)}</span><span class="meta">${[j.location, j.lead ? 'Lead: ' + j.lead : ''].filter(Boolean).map(esc).join(' · ')}</span></div>
         <div class="grid">${j.team.map(t => personCard(t.personId, { role: t.role, when: teamWhen(t) })).join('')}</div></div>`).join('')}
       </div></div>`;

@@ -4590,6 +4590,34 @@
       } finally { window.fetch = realFetch; B.getAccessToken = saved.tok; B.folderFor = saved.ff; B.listKind = saved.lk; }
       return true;
     });
+    test('PPM Directory', 'anything Active in staffing shows, whatever the fee status; Pursuit rows and internal time never do', () => {
+      const f = fixture();
+      f.projects.push(fee('f_draft', 'Atlas Campus', 'JetZero', 'draft'));
+      f.allocations.push(
+        { personId: 'r_bob', feeId: 'f_draft', start: '2025-09', end: '2028-12', status: 'Active', type: 'Awarded' },
+        { personId: 'r_bob', feeId: 'f_sub', start: '2026-01', end: '', status: 'Pursuit', type: 'Opportunity' },
+        { personId: 'r_ann', project: 'Exxon Master Planning', client: 'ExxonMobil', start: '2026-01', end: '', status: 'Active', type: 'Awarded' },
+        { personId: 'r_ann', project: 'Internal / non-billable', start: '2026-01', end: '', status: 'Active', type: 'Awarded' },
+        { personId: 'r_ann', project: 'Leaves of Absence', start: '2026-01', end: '', status: 'Active', type: 'Awarded' });
+      const s = D.build(f);
+      const bob = byName(s, 'Bob Baker');
+      if (!proj(s, 'Atlas Campus') || !proj(s, 'Atlas Campus').team.some(t => t.personId === bob.id)) fail('Active · Awarded on a draft fee is not shown');
+      if (proj(s, 'Secret Pursuit')) fail('a Pursuit row was shown');
+      const ex = proj(s, 'Exxon Master Planning'); if (!ex || ex.client !== 'ExxonMobil') fail('an Active row with no fee record should show under its client');
+      if (s.projects.some(j => /internal|leave/i.test(j.name))) fail('internal time shown as a project');
+    });
+    test('PPM Directory', 'the tool\'s name, matched to BambooHR by work email (Liza = Eliza)', () => {
+      const f = fixture();
+      f.org.people['ehorstman@savills.us'] = { name: 'Eliza Horstman', title: 'Director', supervisorEmail: 'boss@savills.us' };
+      f.roster.push({ id: 'r_liza', name: 'Liza Horstman', title: 'Director', active: true, email: 'ehorstman@savills.us' });
+      f.allocations.push({ personId: 'r_liza', feeId: 'f_won', start: '2025-09', end: '', status: 'Active', type: 'Awarded' });
+      const s = D.build(f);
+      if (byName(s, 'Eliza Horstman')) fail('BambooHR\'s name shown instead of the tool\'s');
+      const liza = byName(s, 'Liza Horstman'); if (!liza) fail('Liza missing');
+      if (liza.offChart) fail('Liza listed twice: as off the chart instead of on it');
+      eq(liza.managerId, byName(s, 'Bea Boss').id, 'still on the org chart under her manager');
+      if (!proj(s, 'Tower Move').team.some(t => t.personId === liza.id)) fail('her project is not on her card');
+    });
     test('PPM Directory', 'headshots: exact, nickname, multi-word surname; a tie is left on initials', () => {
       const people = [
         { id: 'a', name: 'Allison Herschaft' }, { id: 'b', name: 'Peggy Shum McElwee' }, { id: 'c', name: 'Isabel Vollbrecht' },
