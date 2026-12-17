@@ -1208,6 +1208,15 @@
       }
     }
     maybeSnapshotFinancials(record);   // freeze derived figures once booked
+    /* Saved versions live on the stored record. The calculator saves from
+       its own copy of the project, so after "+ Save current as version" the
+       next autosave wrote that copy's older list back, and the version just
+       saved was gone. Keep every version either side has. */
+    if (prev && Array.isArray(prev.versions) && prev.versions.length) {
+      const byId = {};
+      [...prev.versions, ...(record.versions || [])].forEach(v => { if (v && v.id) byId[v.id] = v; });
+      record.versions = Object.values(byId).sort((a, b) => (a.n || 0) - (b.n || 0)).slice(-VERSIONS_KEEP);
+    }
     maybeAutoVersion(record, prev);    // capture a version when status crosses a lifecycle milestone
     db.projects[record.id] = record;
     writeDb(db);

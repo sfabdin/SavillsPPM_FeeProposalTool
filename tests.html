@@ -4305,6 +4305,14 @@
         return eq(code, 'STALE_WRITE', 'the concurrency guard sees the stored copy');
       } finally { if (before == null) window.UFC_Cache.remove('savills-ppm-fee-db:v1'); else window.UFC_Cache.set('savills-ppm-fee-db:v1', before); }
     });
+    test('Box sync', 'a version saved from the calculator survives the next autosave from its older copy', () => {
+      freshBook([rec('vv_a', 'Versioned', stamp(1))]);
+      const editor = JSON.parse(JSON.stringify(S.getProject('vv_a')));   // what the calculator holds
+      S.saveVersion('vv_a', { label: 'Client counteroffer' });
+      editor.updatedAt = S.getProject('vv_a').updatedAt;                  // its base moves with the version save
+      S.saveProject(editor, { baseUpdatedAt: editor.updatedAt });
+      return eq((S.getProject('vv_a').versions || []).map(v => v.label).join(), 'Client counteroffer', 'versions after the autosave');
+    });
 
     /* December 2026 scrub, after the lost Midtown edits: the same failure
        (an older copy written over a newer local save) in the other places it
