@@ -123,6 +123,18 @@
   }
 
   let _yearDefaulted = false;
+  /* The default time window: the three months before this one, this month,
+     and every month of the default year (STORE.defaultYear — 2027 from
+     December 2026). Picked in the Year filter as its own option. */
+  const RECENT = 'recent';
+  function recentWindow() {
+    const n = new Date();
+    const dy = STORE.defaultYear ? STORE.defaultYear(n) : n.getFullYear();
+    const s = new Date(n.getFullYear(), n.getMonth() - 3, 1);
+    const from = s.getFullYear() * 12 + s.getMonth(), to = dy * 12 + 11;
+    const lbl = (i) => MONTHS[i % 12] + ' ' + Math.floor(i / 12);
+    return { from, to, label: lbl(from) + ' – ' + lbl(to) };
+  }
   function uniqSorted(arr) { return [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b)); }
 
   function populateFilters() {
@@ -140,14 +152,15 @@
     // Years from data
     const years = uniqSorted(ALL.flatMap(r => Object.keys(r.map).map(k => k.split('-')[0])));
     const ysel = $('#f-year'); const yc = ysel.value;
-    ysel.innerHTML = `<option value="">All years</option>` + years.map(y => `<option value="${y}">${y}</option>`).join('');
-    if (years.includes(yc)) ysel.value = yc;
-    /* First load opens on the current year only; "All years" and any other
+    const RW = recentWindow();
+    ysel.innerHTML = `<option value="">All years</option><option value="${RECENT}">${RW.label}</option>` + years.map(y => `<option value="${y}">${y}</option>`).join('');
+    if (yc === RECENT || years.includes(yc)) ysel.value = yc;
+    /* First load opens on the last three months plus the default year
+       (Sarah, Dec 2026: Sep 2026 – Dec 2027); "All years" and any single
        year are one click away and stick for the rest of the visit. */
     if (!_yearDefaulted) {
       _yearDefaulted = true;
-      const cur = String(new Date().getFullYear());
-      if (!yc && years.includes(cur)) ysel.value = cur;
+      if (!yc) ysel.value = RECENT;
     }
     const qsel = $('#f-quarter');
     if (!qsel.options.length) qsel.innerHTML = `<option value="">All quarters</option>` + Object.keys(QUARTERS).map(q => `<option value="${q}">${q}</option>`).join('');
@@ -233,7 +246,8 @@
 
     // Column (time) filter predicate
     const monthAllowed = (y, m) => {
-      if (f.year && String(y) !== f.year) return false;
+      if (f.year === RECENT) { const i = y * 12 + (m - 1), w = recentWindow(); if (i < w.from || i > w.to) return false; }
+      else if (f.year && String(y) !== f.year) return false;
       if (f.quarter && !QUARTERS[f.quarter].includes(m)) return false;
       if (f.month && m !== parseInt(f.month)) return false;
       return true;
@@ -254,6 +268,9 @@
       if (maxY === -Infinity || yy > maxY || (yy === maxY && mm > maxM)) { maxY = yy; maxM = mm; }
     }));
     if (!any) { minY = new Date().getFullYear(); minM = 1; maxY = minY; maxM = 12; }
+    /* The recent window shows every one of its months, even ones no
+       project bills in yet. */
+    if (f.year === RECENT) { const w = recentWindow(); minY = Math.floor(w.from / 12); minM = w.from % 12 + 1; maxY = Math.floor(w.to / 12); maxM = w.to % 12 + 1; }
 
     // Build the ordered list of month columns, applying the time filter
     const cols = [];
@@ -459,9 +476,11 @@
     if (editMode) wireEditing();
 
     // ---- KPIs (over filtered rows + visible columns) ----
-    const _ky = new Date(); const cy = _ky.getFullYear(); const cmKey = cy + '-' + (_ky.getMonth() + 1);
-    const cmLabel = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][_ky.getMonth()] + ' ' + cy;
-    // Every dollar card is scoped to a single calendar year (default = current, 2026).
+    const _ky = new Date(); const cmKey = _ky.getFullYear() + '-' + (_ky.getMonth() + 1);
+    const cmLabel = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][_ky.getMonth()] + ' ' + _ky.getFullYear();
+    // Every dollar card is scoped to a single calendar year: the one picked in
+    // the Year filter, else the default year (STORE.defaultYear, 2027 from Dec 2026).
+    const cy = /^\d{4}$/.test(f.year || '') ? +f.year : (STORE.defaultYear ? STORE.defaultYear(_ky) : _ky.getFullYear());
     const yrTotal = (r, y) => cols.filter(c => c.y === y).reduce((a, c) => a + (r.map[c.key] || 0), 0);
     const booked      = rows.filter(r => r.rating === 1).reduce((s, r) => s + yrTotal(r, cy), 0);
     const booked2027  = rows.filter(r => r.rating === 1).reduce((s, r) => s + yrTotal(r, cy + 1), 0);
@@ -509,7 +528,7 @@
     if (f.service) fbits.push('Service: '+f.service);
     if (f.industry) fbits.push('Industry: '+f.industry);
     if (f.ptype) fbits.push('Type: '+f.ptype);
-    if (f.year) fbits.push('Year: '+f.year);
+    if (f.year) fbits.push(f.year === RECENT ? recentWindow().label : 'Year: '+f.year);
     if (f.quarter) fbits.push(f.quarter);
     if (f.month) fbits.push('Month: '+MONTHS[parseInt(f.month)-1]);
     if (f.has) fbits.push({ pass: 'With pass-through', broker: 'With broker fee share', either: 'With pass-through or fee share', none: 'Neither' }[f.has] || '');

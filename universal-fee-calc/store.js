@@ -313,6 +313,17 @@
     });
     return ran;
   }
+  /* ---- Default year ----
+     The calendar year the pages open on (Projects Index cards, Revenue
+     Projections cards and window, Financial Tracking's annual view).
+     Executive Reporting follows its budget's year instead.
+     Sarah (Dec 2026): planning has moved to next year by December, so from
+     December on the pages open on next year; Jan–Nov they open on this year.
+     Any other year is still one pick away on each page. */
+  function defaultYear(d) {
+    const n = d instanceof Date ? d : new Date();
+    return n.getMonth() === 11 ? n.getFullYear() + 1 : n.getFullYear();
+  }
   /* ---- Reporting years ----
      The calendar years reports and exports cover — this year and next by
      default, moved forward by a leadership admin as the year turns (come
@@ -4684,7 +4695,7 @@
     INTAKE_TO, INTAKE_FIELDS, priorBookedForClient, intakeStatus, setReadyToBill, readyToBillOf, buildInvoiceRequest, markReadyToBillSubmitted,
     FIN_STATUS, FIN_FLAGS, finKey, finYmPlus, finLine, setFinLine, finWorking, finCycle, finSnapshot, takeFinSnapshot, finProjects, finTimecard, finRows, finSnapshotValues, finCycleState, finOpening, setFinOpening, finUnbilled, FIN_RULES, finFollowUps, finFollowUpEmail, markFinAsked, finAnnual,
     setRealIdentity, isSuperuser, canImpersonate, setImpersonation, clearImpersonation, getImpersonation, impersonationRoster, displayNameForLogin, getRealIdentity,
-    getMaintenance, setMaintenance, getReportYears, getReportYearsSetting, setReportYears, runDataCleanups,
+    getMaintenance, setMaintenance, defaultYear, getReportYears, getReportYearsSetting, setReportYears, runDataCleanups,
     leaderById, resolveLeader, leaderDisplay, splitLeaderText,
     attachRemote, hydrateFromRemote, defaultDb, runMigrations,
     attachStudioRemote, hydrateStudioFromRemote, readStudio, defaultStudio,

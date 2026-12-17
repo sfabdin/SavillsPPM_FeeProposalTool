@@ -3886,6 +3886,11 @@
                sq(!!S.getReportYearsSetting().setAt, true, 'stamped') && sq(bad, true, 'reversed range refused');
       } finally { restore(); if (prevDb == null) localStorage.removeItem(dbKey); else localStorage.setItem(dbKey, prevDb); }
     });
+    test('Default year', 'pages open on this year Jan–Nov and on next year from December', () => {
+      if (!S.defaultYear) return fail('defaultYear missing');
+      return sq(S.defaultYear(new Date(2026, 11, 17)), 2027, 'Dec 2026') && sq(S.defaultYear(new Date(2026, 10, 30)), 2026, 'Nov 2026') &&
+             sq(S.defaultYear(new Date(2027, 0, 2)), 2027, 'Jan 2027') && sq(S.defaultYear(new Date(2027, 11, 1)), 2028, 'Dec 2027');
+    });
     test('Projections writer', 'bookRows folds a change order into its parent and viewFor lays out whole years', () => {
       if (!X) return 'UFC_ProjectionsXlsx not present';
       const rec = (id, client, name, rating, monthly) => Object.assign(base({ id, project: { name, client, status: 'active', rating, leadId: 'esobel' } }), {

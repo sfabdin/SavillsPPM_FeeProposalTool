@@ -41,6 +41,10 @@
   const VIEW_KEY = 'ufc_fin_view_v1';
   let VIEW = 'annual', BASIS = 'earned', MODE = 'projects', GROUP = 'client';
   try { const sv = JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); if (sv.view === 'monthly') VIEW = 'monthly'; if (['earned', 'accrued', 'billed'].includes(sv.basis)) BASIS = sv.basis; if (sv.mode === 'rollup') MODE = 'rollup'; if (['client', 'leader', 'rating'].includes(sv.group)) GROUP = sv.group; } catch (e) {}
+  /* The Annual view opens on the default year (STORE.defaultYear: 2027 from
+     December 2026). The Monthly close stays on this year's open month. */
+  const DEFAULT_YEAR = STORE.defaultYear ? STORE.defaultYear(now) : now.getFullYear();
+  if (VIEW === 'annual') YEAR = DEFAULT_YEAR;
   const remember = () => { try { localStorage.setItem(VIEW_KEY, JSON.stringify({ view: VIEW, basis: BASIS, mode: MODE, group: GROUP })); } catch (e) {} };
   const ymPlus = (k, n) => { const [yy, mm] = String(k).split('-').map(Number); const d = new Date(yy, mm - 1 + n, 1); return ym(d.getFullYear(), d.getMonth() + 1); };
   const STATUSES = STORE.RECON_STATUSES;
@@ -422,7 +426,7 @@
     return h;
   }
   function wireAnnual(host) {
-    $$('.rc-view [data-view]', host).forEach(b => b.addEventListener('click', () => { VIEW = b.dataset.view; try { localStorage.setItem(VIEW_KEY, VIEW); } catch (e) {} render(); }));
+    $$('.rc-view [data-view]', host).forEach(b => b.addEventListener('click', () => { VIEW = b.dataset.view; if (VIEW === 'monthly' && YEAR > now.getFullYear()) { YEAR = now.getFullYear(); M = openMonth(); } try { localStorage.setItem(VIEW_KEY, VIEW); } catch (e) {} render(); }));
     $('#ra-year', host).addEventListener('change', e => { YEAR = +e.target.value; render(); });
     $('#ra-q', host).addEventListener('input', e => { Q = e.target.value; const y = window.scrollY; render(); const q = $('#ra-q'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } window.scrollTo(0, y); });
     $('#ra-leader', host).addEventListener('change', e => { LEADER = e.target.value; render(); });
@@ -552,7 +556,7 @@
     return out.join('');
   }
   function yearsAvailable() {
-    const ys = new Set([now.getFullYear()]);
+    const ys = new Set([now.getFullYear(), DEFAULT_YEAR]);
     linesAll().forEach(({ lines }) => (lines.all || []).forEach(L => Object.keys(L.byMonth || {}).forEach(k => ys.add(+k.slice(0, 4)))));
     Object.keys(STORE.reconYears ? STORE.reconYears() : {}).forEach(y => ys.add(+y));
     return [...ys].filter(y => y >= 2025 && y <= now.getFullYear() + 2).sort();
@@ -561,7 +565,7 @@
   const flush = () => { if (Box && Box.enabled && Box.flushRevenue) Box.flushRevenue().catch(() => {}); };
 
   function wire(host, locked) {
-    $$('.rc-view [data-view]', host).forEach(b => b.addEventListener('click', () => { VIEW = b.dataset.view; try { localStorage.setItem(VIEW_KEY, VIEW); } catch (e) {} render(); }));
+    $$('.rc-view [data-view]', host).forEach(b => b.addEventListener('click', () => { VIEW = b.dataset.view; if (VIEW === 'monthly' && YEAR > now.getFullYear()) { YEAR = now.getFullYear(); M = openMonth(); } try { localStorage.setItem(VIEW_KEY, VIEW); } catch (e) {} render(); }));
     $('#rc-year', host).addEventListener('change', e => { YEAR = +e.target.value; render(); });
     $$('.rc-mo', host).forEach(b => b.addEventListener('click', () => { M = +b.dataset.m; render(); }));
     $$('[data-goto]', host).forEach(b => b.addEventListener('click', () => { M = +b.dataset.goto; render(); }));
@@ -734,11 +738,16 @@
     try { STORE.logSystem && STORE.logSystem('recon-flash', { ym: ym(YEAR, M), lines: rows.length, locked: !!(mm && mm.lockedAt) }); } catch (e) {}
   }
 
+  /** This year's first open month up to today, else today's month. */
+  function openMonth() {
+    const y = now.getFullYear();
+    for (let m = 1; m <= now.getMonth() + 1; m++) { const meta = STORE.reconMonth(y, m); if (!(meta && meta.lockedAt)) return m; }
+    return now.getMonth() + 1;
+  }
   /* ---------- boot ---------- */
   function start() {
     // default month: the first open month up to today, else today
-    const y = now.getFullYear();
-    for (let m = 1; m <= now.getMonth() + 1; m++) { const meta = STORE.reconMonth(y, m); if (!(meta && meta.lockedAt)) { M = m; break; } }
+    M = openMonth();
     render();
     document.addEventListener('ufc:remote-updated', () => { _lines = null; render(); });
     document.addEventListener('ufc:rates', () => { _lines = null; render(); });
