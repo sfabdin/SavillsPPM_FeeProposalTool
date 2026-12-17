@@ -4599,6 +4599,8 @@
       eq(byName(s, 'Bob Baker').slack, '', 'a value that is not a Slack id is dropped');
       eq(byName(s, 'Cal Contractor').slack, 'U0CAL12345', 'someone off the chart gets theirs too');
       eq(D.build(Object.assign(fixture(), { contacts: { slackWorkspace: 'evil.com/x', people: {} } })).slackWorkspace, '', 'a workspace that is not a plain name is dropped');
+      eq(s.slackTeam, 'TTRCW3BJ9', 'the Savills Americas workspace id, for links that open the Slack app');
+      eq(D.build(Object.assign(fixture(), { contacts: { slackTeam: 'x"><b>', people: {} } })).slackTeam, 'TTRCW3BJ9', 'a team id that is not one falls back to the known one');
     });
     testAsync('PPM Directory', 'every view is written beside the directory, one file per viewer per month, and read back for the Change Log', async () => {
       const realFetch = window.fetch; const posts = []; let stored = null;
