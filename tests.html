@@ -4569,6 +4569,27 @@
       } finally { window.fetch = realFetch; if (B) B.getAccessToken = realTok; }
       return true;
     });
+    testAsync('PPM Directory', 'a shared preview goes to the tool\'s own folder, never the Intranet, and reads back', async () => {
+      const realFetch = window.fetch; const B = window.UFC_Box; const saved = { tok: B.getAccessToken, ff: B.folderFor, lk: B.listKind };
+      const posts = []; let stored = null;
+      const json = (o) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json' } });
+      window.fetch = async (u, o) => {
+        u = String(u); const m = (o && o.method) || 'GET';
+        if (/folders\/MAIN9\/items/.test(u)) return json({ entries: [], total_count: 0 });
+        if (/files\/PV1\/content/.test(u) && m === 'GET') return new Response(stored, { status: 200 });
+        if (m === 'POST' && /upload\.box\.com/.test(u)) { posts.push(o.body.get('attributes')); stored = await o.body.get('file').text(); return json({ entries: [{ id: 'PV1' }] }); }
+        return new Response('{}', { status: 404 });
+      };
+      B.getAccessToken = async () => 'test-token'; B.folderFor = async (k) => (k === 'main' ? 'MAIN9' : 'X'); B.listKind = async () => [{ id: 'PV1', name: 'directory-preview.json' }];
+      try {
+        await D.saveSharedPreview({ builtAt: '2026-12-17T00:00:00Z', people: [{ id: 'p1', name: 'Ann' }], photoIndex: { folders: [1] } });
+        eq(posts.length, 1, 'one write'); if (!/"parent":\{"id":"MAIN9"\}/.test(posts[0])) fail('not written to the tool folder: ' + posts[0]);
+        if (/448006119691|235156806254/.test(posts[0])) fail('written to the Intranet');
+        const back = await D.readSharedPreview();
+        eq(back.people[0].name, 'Ann', 'reads back'); if (back.photoIndex) fail('photo index should not travel with the preview');
+      } finally { window.fetch = realFetch; B.getAccessToken = saved.tok; B.folderFor = saved.ff; B.listKind = saved.lk; }
+      return true;
+    });
     test('PPM Directory', 'headshots: exact, nickname, multi-word surname; a tie is left on initials', () => {
       const people = [
         { id: 'a', name: 'Allison Herschaft' }, { id: 'b', name: 'Peggy Shum McElwee' }, { id: 'c', name: 'Isabel Vollbrecht' },

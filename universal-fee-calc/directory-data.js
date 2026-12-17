@@ -296,10 +296,11 @@
     if (!res.ok) { const e = new Error('Box ' + res.status + ' reading ' + CONFIG.fileName); e.status = res.status; throw e; }
     return { file: { id: f.id, etag: f.etag, modifiedAt: f.modified_at }, data: JSON.parse(await res.text()) };
   }
-  async function writeFile(existing, body) {
+  async function writeFile(existing, body, where) {
+    const w = where || { folderId: CONFIG.folderId, name: CONFIG.fileName };
     const t = await token(); const form = new FormData();
-    form.append('attributes', JSON.stringify(existing ? { name: CONFIG.fileName } : { name: CONFIG.fileName, parent: { id: CONFIG.folderId } }));
-    form.append('file', new Blob([body], { type: 'application/json' }), CONFIG.fileName);
+    form.append('attributes', JSON.stringify(existing ? { name: w.name } : { name: w.name, parent: { id: w.folderId } }));
+    form.append('file', new Blob([body], { type: 'application/json' }), w.name);
     const url = existing ? 'https://upload.box.com/api/2.0/files/' + existing.id + '/content' : 'https://upload.box.com/api/2.0/files/content';
     const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + t }, body: form });
     if (!res.ok) { const e = new Error(res.status === 403 || res.status === 404 ? 'Your Box account cannot save into Intranet / PPM Directory (' + res.status + ').' : 'Box refused ' + CONFIG.fileName + ' (' + res.status + ').'); e.status = res.status; throw e; }
@@ -455,5 +456,28 @@
     return out.sort((a, b) => (a.ts < b.ts ? 1 : -1));
   }
 
-  window.UFC_Directory = { logView, listViews, readContacts, CONFIG, SCHEMA, build, matchPhotos, pickHeadshot, splitFolder, hid, scanHeadshots, readPublished, prepare, publish, schedulePublish, status, listFolder, api };
+  // ---------- a preview other tool users can open (not the Intranet) ----------
+  /* Sarah (2026-12-17): a preview lived only in the browser that built it, so the link failed on her
+     phone and for Emily and Jeff. Every Preview is now also saved to the tool's own data folder
+     (Main Source / directory-preview.json). Only people with that folder (tool users) can open it;
+     nothing goes to the Intranet until Publish. */
+  const PREVIEW_FILE = 'directory-preview.json';
+  async function saveSharedPreview(snap) {
+    const B = window.UFC_Box; if (!B || !B.folderFor) throw new Error('Box is not connected.');
+    const folderId = await B.folderFor('main');
+    const f = (await listFolder(folderId)).find(e => e.type === 'file' && e.name === PREVIEW_FILE);
+    const body = Object.assign({}, snap, { sharedPreviewAt: new Date().toISOString(), sharedBy: publisherName() });
+    delete body.photoIndex; delete body.photoOverrides;                // the page doesn't need them
+    await writeFile(f ? { id: f.id } : null, JSON.stringify(body), { folderId, name: PREVIEW_FILE });
+    return body;
+  }
+  async function readSharedPreview() {
+    const B = window.UFC_Box; if (!B || !B.listKind) return null;
+    const f = (await B.listKind('main')).find(e => e.name === PREVIEW_FILE); if (!f) return null;
+    const res = await api('/files/' + f.id + '/content');
+    if (!res.ok) { const e = new Error('Box ' + res.status + ' reading the preview'); e.status = res.status; throw e; }
+    return JSON.parse(await res.text());
+  }
+
+  window.UFC_Directory = { saveSharedPreview, readSharedPreview, logView, listViews, readContacts, CONFIG, SCHEMA, build, matchPhotos, pickHeadshot, splitFolder, hid, scanHeadshots, readPublished, prepare, publish, schedulePublish, status, listFolder, api };
 })();

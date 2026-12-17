@@ -31,12 +31,19 @@
 
   // ---------- entry ----------
   async function start() {
-    if (PREVIEW) {
-      let snap = null; try { snap = JSON.parse(localStorage.getItem('ppm-dir-preview') || 'null'); } catch (e) {}
-      if (!snap) return gate('No preview here yet', 'Build one from Staffing → Data Sources → PPM Directory → <b>Preview</b>. It opens in this tab.');
-      return ready(snap);
-    }
     const Box = window.UFC_Box;
+    if (PREVIEW) {
+      // this browser's own preview, or the one saved for tool users — whichever is newer
+      let local = null; try { local = JSON.parse(localStorage.getItem('ppm-dir-preview') || 'null'); } catch (e) {}
+      let shared = null, sharedErr = null, tok = null;
+      if (Box && Box.enabled) { try { tok = await Box.getAccessToken(); } catch (e) {} }
+      if (tok) { try { shared = await D.readSharedPreview(); } catch (e) { sharedErr = e; } }
+      const pick = [local, shared].filter(Boolean).sort((a, b) => String(b.builtAt || '').localeCompare(String(a.builtAt || '')))[0];
+      if (pick) return ready(pick);
+      if (!tok && Box && Box.enabled) return signInGate('Sign in to see the preview', 'Use your Savills Box account. The preview is open to people who use the fee and staffing tool.', 'PPM Directory.html?preview=1');
+      if (sharedErr && (sharedErr.status === 403 || sharedErr.status === 404)) return gate('You don\'t have access to the preview', 'The preview is kept in the fee and staffing tool\'s Box folder. Ask Sarah to add you, or wait until it is published to the Intranet.');
+      return gate('No preview yet', 'Build one from Staffing → Data Sources → PPM Directory → <b>Preview</b>.');
+    }
     if (!Box || !Box.enabled) return gate('Box is not connected', 'This page reads the directory from Box. Open it from the hosted app.');
     let tok = null; try { tok = await Box.getAccessToken(); } catch (e) {}
     if (!tok) return signInGate();
@@ -53,9 +60,9 @@
     D.logView(location.hash.replace(/^#/, '').split('/')[0] || 'org');
   }
   function gate(title, html) { root.innerHTML = `<div class="gate"><h2>${esc(title)}</h2><p>${html}</p></div>`; }
-  function signInGate() {
-    root.innerHTML = `<div class="gate"><h2>Sign in to see the directory</h2><p>Use your Savills Box account. Anyone who can open the Box Intranet folder can see it.</p><button class="btn btn-primary" id="dir-login">Sign in with Box</button></div>`;
-    document.getElementById('dir-login').onclick = () => { try { sessionStorage.setItem('ufc_return_to', 'PPM Directory.html'); } catch (e) {} window.UFC_Box.login(); };
+  function signInGate(title, text, back) {
+    root.innerHTML = `<div class="gate"><h2>${esc(title || 'Sign in to see the directory')}</h2><p>${esc(text || 'Use your Savills Box account. Anyone who can open the Box Intranet folder can see it.')}</p><button class="btn btn-primary" id="dir-login">Sign in with Box</button></div>`;
+    document.getElementById('dir-login').onclick = () => { try { sessionStorage.setItem('ufc_return_to', back || 'PPM Directory.html'); } catch (e) {} window.UFC_Box.login(); };
   }
 
   function ready(snap) {
@@ -66,7 +73,7 @@
     Object.values(IDX.reports).forEach(a => a.sort((x, y) => IDX.people[x].name.localeCompare(IDX.people[y].name)));
     const st = snap.stats || {};
     meta.innerHTML = `${PREVIEW ? '<b>Preview</b> built ' + esc(when(snap.builtAt)) : 'Updated ' + esc(when(snap.publishedAt || snap.builtAt))} · ${st.people || 0} people · ${st.clients || 0} clients · ${st.projects || 0} awarded projects`;
-    root.innerHTML = `${PREVIEW ? `<div class="preview-bar"><span><b>Preview — not published.</b> This is what the Intranet will see, built from your copy of the staffing and project books. Nothing has been written to Box.</span></div>` : ''}
+    root.innerHTML = `${PREVIEW ? `<div class="preview-bar"><span><b>Preview — not published.</b> This is what the Intranet will see${snap.sharedBy ? ', built by ' + esc(snap.sharedBy) : ''}. Only people who use the fee and staffing tool can open this preview; nothing is on the Intranet until it is published.</span></div>` : ''}
       <div class="dir-search"><input id="dir-q" type="search" autocomplete="off" placeholder="Search people, projects, clients" aria-label="Search a person, project or client"><div class="sr-pop" id="dir-pop" hidden></div></div>
       <nav class="dir-tabs" role="tablist">
         <button data-tab="org" role="tab">Org chart</button>
