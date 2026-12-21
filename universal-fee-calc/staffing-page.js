@@ -202,18 +202,13 @@
   }
   /* LEADER WRITE GUARD — installed on UFC_Staff, so it sits under every save
      and delete on the page (the modal, the row buttons, the contract bridge,
-     the duplicate fixer). In a leader's view a row may change only when it is
-     on a project they own; a leave or time-off line only for one of their own
-     people. Other leaders' projects stay visible and read-only. Admins, and
-     an admin previewing a leader, are never stopped. */
+     the duplicate fixer). A leader may change any allocation they can see:
+     every row for someone in their team view (whoever's project it is on),
+     and every row on a project they own (UFC_Staff.leaderMayWrite). Admins,
+     and an admin previewing a leader, are never stopped. */
   function leaderWriteGuard(kind, row) {
     if (viewMode === 'lead' || adminHere()) return null;
-    if (row.feeId) return ownsFee(row.feeId) ? null : 'That allocation is on another leader\'s project. Ask them, or an admin, to change it.';
-    if (row.internal) {
-      const team = S.viewTeam();
-      return (!team || team.includes(row.personId)) ? null : 'You can log leave and internal time only for people on your team.';
-    }
-    return 'Only an admin can change a row that is not filed under one of your projects.';
+    return S.leaderMayWrite(row, { ownsFee, team: S.viewTeam() });
   }
   function applyView() {
     const leader = viewMode === 'leader', team = viewMode === 'team';

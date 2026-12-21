@@ -817,6 +817,20 @@
      nothing to allow). Living here, under every write path, means no button
      on the page can go around it. No guard (every other page, every admin
      view) = no change in behaviour. */
+  /* What a revenue leader may change, as a pure rule (the staffing page's
+     guard calls it). Sarah, 2026-12-21: a leader gets the same edit and
+     delete as an admin on every allocation they can see, i.e. any row for
+     someone in their team view, whichever leader's project it is on, plus
+     any row on a project they own. A leave or internal line: their team
+     only. Anything else (someone outside the team on another leader's
+     project) is still refused. ctx: { ownsFee(feeId), team: [personId] | null } */
+  function leaderMayWrite(row, ctx) {
+    const c = ctx || {}; const team = Array.isArray(c.team) ? c.team : null;
+    const mine = !!(row && row.personId && team && team.includes(row.personId));
+    if (row && row.feeId) return (mine || (c.ownsFee && c.ownsFee(row.feeId))) ? null : 'That allocation is for someone outside your team, on another leader\'s project. Ask them, or an admin, to change it.';
+    if (row && row.internal) return (!team || mine) ? null : 'You can log leave and internal time only for people on your team.';
+    return mine ? null : 'Only an admin can change a row that is not on one of your projects or your team.';
+  }
   let _writeGuard = null;
   function setWriteGuard(fn) { _writeGuard = typeof fn === 'function' ? fn : null; }
   function guardWrite(kind, row) {
@@ -3836,7 +3850,7 @@
     listPeople, getPerson, savePerson, monthHours, setMonthHours, capacityHours,
     // practice group
     DEFAULT_GROUP, groupList, personGroup, setPersonGroup, setViewGroup, viewGroup, inView,
-    setWriteGuard, setViewTeam, viewTeam, setViewClockifyTeam, viewClockifyTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgRaw, orgEdits, setOrgEdit, addOrgPerson, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
+    setWriteGuard, leaderMayWrite, setViewTeam, viewTeam, setViewClockifyTeam, viewClockifyTeam, setViewProjects, viewProjects, orgDb, orgAt, setOrg, orgPerson, orgSelf, orgTeam, orgRaw, orgEdits, setOrgEdit, addOrgPerson, orgManagers, orgMatch, teamPeople, teamScope, teamProjects,
     // allocations
     listAllocations, saveAllocation, deleteAllocation, personIdForName,
     distinctProjects, distinctClients, allocationWindow,
