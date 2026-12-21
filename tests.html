@@ -1941,6 +1941,20 @@
       ST.deleteAllocation('wg_own');
       return bad.length ? bad.join(' · ') : true;
     });
+    test('Staffing · leader write guard', 'a leader can edit and delete every allocation they can see: their people\'s rows on any project, and every row on their own projects', () => {
+      const ctx = { ownsFee: (id) => id === 'mine', team: ['stp_rep', 'stp_onmine'] };
+      const R = (row) => ST.leaderMayWrite(row, ctx);
+      const bad = []; const ok = (v, label) => { if (v !== null) bad.push(label + ' was refused: ' + v); }; const no = (v, label) => { if (v === null) bad.push(label + ' was allowed'); };
+      ok(R({ personId: 'stp_rep', feeId: 'theirs' }), 'their report on another leader\'s project');
+      ok(R({ personId: 'stp_outside', feeId: 'mine' }), 'someone outside the team on their own project');
+      ok(R({ personId: 'stp_rep', internal: 'leave' }), 'leave for their report');
+      ok(R({ personId: 'stp_rep', legacyName: 'Old Name' }), 'their report on an unmapped project name');
+      no(R({ personId: 'stp_outside', feeId: 'theirs' }), 'someone outside the team on another leader\'s project');
+      no(R({ personId: 'stp_outside', internal: 'leave' }), 'leave for someone outside the team');
+      no(R({ feeId: 'theirs' }), 'another leader\'s contract gap');
+      ok(R({ feeId: 'mine' }), 'their own contract gap');
+      return bad.length ? bad.join(' · ') : true;
+    });
     test('Staffing · trail', 'staffing someone onto a project is recorded', () => {
       freshTrail();
       ST.saveAllocation({ id: 'tr_1', personId: 'stp_jane', personName: 'Jane Tester',
