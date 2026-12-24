@@ -1,7 +1,8 @@
 /* ============================================================
    SAVILLS PPM · STAFFING, BANDWIDTH & CLOCKIFY — the shell
    ------------------------------------------------------------
-   The module itself is staffing-page.js (it renders
+   The module itself is the staffing-*.js files (staffing-core.js through
+   staffing-page.js, one shared window.UFC_StaffPage; they render
    every view, unchanged), put in the order the work happens:
 
      1 · Allocations   enter — who is on what, at what percent, when
@@ -13,7 +14,7 @@
    tab row is still in the DOM, hidden: a tile or an inner tab here just
    clicks the matching tab there, so every goto link and remembered state
    keeps working. A revenue leader gets the same three tiles, scoped to
-   their team (staffing-page.js 'team' view).
+   their team (staffing-core.js 'team' view).
    ============================================================ */
 (function () {
   'use strict';
