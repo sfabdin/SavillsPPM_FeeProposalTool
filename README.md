@@ -63,7 +63,7 @@ confidential rate grid (`rates.json`) is pulled from Box only after sign-in and 
 - `rates-catalog.js` — rate-grid shell, hydrated from Box `rates.json`
 - `ingest.js`, `revenue-import.js`, `proposal-analytics.js`, `bench.js`, `bench-data.js`,
   `projects-index-page.js`, `revenue-projections-page.js`, `revenue-recon-page.js`,
-  `fin-test-page.js`, `confirmed-book-page.js`, `staffing-page.js`, `profitability-page.js`,
+  `fin-test-page.js`, `confirmed-book-page.js`, `staffing-*.js` (seven files, `staffing-page.js` loads last), `profitability-page.js`,
   `smallworks-import.js` — page controllers
 - `styles.css`, `studio.css`
 
